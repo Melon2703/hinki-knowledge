@@ -179,3 +179,72 @@ test("the founder can list and read an item in a separate process without a bot"
   assert.equal(shown.status, 0, shown.stderr);
   assert.equal(JSON.parse(shown.stdout).text, original);
 });
+
+test("polling recovers from a network failure and retries a rate-limited receipt after saving", async (t) => {
+  const inbox = openInbox(testDatabase(t));
+  t.after(() => inbox.close());
+  const stop = new AbortController();
+  const log = t.mock.method(console, "error", () => undefined);
+  const requests: { method: string; offset?: number; text?: string }[] = [];
+  const storedTexts: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    const method = new URL(url).pathname.split("/").at(-1) ?? "";
+    const { offset, text } = JSON.parse(String(request.body));
+    requests.push({ method, offset, text });
+    switch (requests.length) {
+      case 1:
+        throw new Error(`Failed request: ${url}`);
+      case 2:
+        return Response.json({ ok: true, result: [update] });
+      case 3:
+        storedTexts.push(inbox.get(submissionId)?.text);
+        return Response.json({
+          ok: false, error_code: 429, parameters: { retry_after: 1 },
+        }, { status: 429 });
+      case 4:
+        storedTexts.push(inbox.get(submissionId)?.text);
+        return Response.json({ ok: true, result: {} });
+      default:
+        stop.abort();
+        return Response.json({ ok: true, result: [] });
+    }
+  });
+  await poll(telegramClient("42:fixture"), { botId, save: inbox.save },
+    AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]));
+  assert.deepEqual(requests, [
+    { method: "getUpdates", offset: undefined, text: undefined },
+    { method: "getUpdates", offset: undefined, text: undefined },
+    { method: "sendMessage", offset: undefined, text: "Материал получен. Спасибо!" },
+    { method: "sendMessage", offset: undefined, text: "Материал получен. Спасибо!" },
+    { method: "getUpdates", offset: 18, text: undefined },
+  ]);
+  assert.deepEqual(storedTexts, [original, original]);
+  assert.equal(inbox.list().length, 1);
+  const messages = log.mock.calls.map((call) => call.arguments.join(" "));
+  assert.ok(messages.includes("Polling will retry. Network or inbox error."));
+  assert.doesNotMatch(messages.join("\n"), /42:fixture|api\.telegram\.org/);
+});
+
+test("a blocked bot keeps the stored message and continues polling", async (t) => {
+  const inbox = openInbox(testDatabase(t));
+  t.after(() => inbox.close());
+  const stop = new AbortController();
+  t.mock.method(console, "error", () => undefined);
+  const requests: { method: string; offset?: number }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    const method = new URL(url).pathname.split("/").at(-1) ?? "";
+    requests.push({ method, offset: JSON.parse(String(request.body)).offset });
+    if (requests.length === 1) return Response.json({ ok: true, result: [update] });
+    if (method === "sendMessage") return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+    stop.abort();
+    return Response.json({ ok: true, result: [] });
+  });
+  await poll(telegramClient("42:fixture"), { botId, save: inbox.save },
+    AbortSignal.any([stop.signal, AbortSignal.timeout(3000)]));
+  assert.deepEqual(requests, [
+    { method: "getUpdates", offset: undefined },
+    { method: "sendMessage", offset: undefined },
+    { method: "getUpdates", offset: 18 },
+  ]);
+  assert.equal(inbox.get(submissionId)?.text, original);
+});

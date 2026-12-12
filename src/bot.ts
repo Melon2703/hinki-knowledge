@@ -27,7 +27,28 @@ export function receive(update: unknown, intake: Intake) {
     receivedAt: new Date().toISOString(),
     text,
   });
-  return { chatId, text: `Материал получен. Номер ${id}. Он ожидает рассмотрения.` };
+  return { chatId, text: "Материал получен. Спасибо!" };
+}
+
+async function sendReply(
+  telegram: ReturnType<typeof telegramClient>,
+  reply: { chatId: number; text: string },
+  signal: AbortSignal,
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await telegram.reply(reply.chatId, reply.text, signal);
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      const transient = !(error instanceof TelegramError)
+        || (error.retryAfter <= 5 && (error.code >= 500 || error.code === 429));
+      if (attempt === 1 || !transient) break;
+      const wait = error instanceof TelegramError ? Math.max(1, error.retryAfter) : 1;
+      await delay(wait * 1000, undefined, { signal });
+    }
+  }
+  console.error("Telegram reply failed.");
 }
 
 export async function poll(
@@ -48,17 +69,7 @@ export async function poll(
         if (!isRecord(update) || !isTelegramId(update.update_id)) continue;
         // A failed commit leaves this update unconfirmed so Telegram can redeliver it.
         const reply = receive(update, intake);
-        if (reply) {
-          try {
-            await telegram.reply(reply.chatId, reply.text, signal);
-          } catch (error) {
-            signal.throwIfAborted();
-            console.error("Telegram reply failed.");
-            if (error instanceof TelegramError && error.retryAfter) {
-              await delay(Math.min(error.retryAfter, 86_400) * 1000, undefined, { signal });
-            }
-          }
-        }
+        if (reply) await sendReply(telegram, reply, signal);
         offset = update.update_id + 1;
         lastProcessedAt = Date.now();
       }
