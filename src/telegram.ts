@@ -15,7 +15,11 @@ export function privateMessage(update: unknown) {
     || !isTelegramId(messageId) || !isTelegramId(date) || date > 253402300799
   ) return;
 
-  return { chatId: chat.id, authorId: from.id, messageId, date, text };
+  const reply = update.message.reply_to_message;
+  const replyTo = isRecord(reply) && isRecord(reply.from) && reply.from.is_bot === true
+    && isTelegramId(reply.from.id) && isTelegramId(reply.message_id)
+    ? { botId: reply.from.id, messageId: reply.message_id } : undefined;
+  return { chatId: chat.id, authorId: from.id, messageId, date, text, replyTo };
 }
 
 export class TelegramError extends Error {
@@ -28,6 +32,8 @@ export class TelegramError extends Error {
     this.retryAfter = retryAfter;
   }
 }
+
+export type ReplyOptions = { forceReply?: boolean };
 
 export function telegramClient(token: string) {
   async function call(
@@ -61,8 +67,13 @@ export function telegramClient(token: string) {
       if (!Array.isArray(result)) throw new Error("Invalid Telegram update batch.");
       return result as unknown[];
     },
-    async reply(chatId: number, text: string, signal: AbortSignal) {
-      await call("sendMessage", { chat_id: chatId, text }, 10_000, signal);
+    async reply(chatId: number, text: string, signal: AbortSignal, options?: ReplyOptions) {
+      const result = await call("sendMessage", {
+        chat_id: chatId, text, link_preview_options: { is_disabled: true },
+        reply_markup: options?.forceReply ? { force_reply: true, input_field_placeholder: "Всё верно или ваша поправка" } : undefined,
+      }, 10_000, signal);
+      if (isRecord(result) && isTelegramId(result.message_id) && isRecord(result.chat)
+        && result.chat.id === chatId && result.chat.type === "private") return result.message_id;
     },
   };
 }

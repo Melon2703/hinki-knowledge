@@ -54,20 +54,22 @@ export function getSubmission(db: DatabaseSync, id: string): Submission | undefi
   return { ...metadata, text: JSON.parse(textJson) as string };
 }
 
+export function saveSubmission(db: DatabaseSync, item: Submission) {
+  db.prepare(`
+    INSERT INTO submissions
+      (id, botId, chatId, messageId, authorId, sentAt, receivedAt, textJson)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO NOTHING
+  `).run(
+    item.id, item.botId, item.chatId, item.messageId, item.authorId,
+    item.sentAt, item.receivedAt, JSON.stringify(item.text),
+  );
+}
+
 export function openInbox(path: string, readOnly = false) {
   const db = openInboxDatabase(path, readOnly);
   return {
-    save(item: Submission) {
-      db.prepare(`
-        INSERT INTO submissions
-          (id, botId, chatId, messageId, authorId, sentAt, receivedAt, textJson)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO NOTHING
-      `).run(
-        item.id, item.botId, item.chatId, item.messageId, item.authorId,
-        item.sentAt, item.receivedAt, JSON.stringify(item.text),
-      );
-    },
+    save: (item: Submission) => saveSubmission(db, item),
     list() {
       return db.prepare(`
         SELECT id, authorId, sentAt, receivedAt

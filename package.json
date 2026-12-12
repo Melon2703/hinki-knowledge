@@ -11,10 +11,15 @@
     "test": "node --test",
     "bot": "node --env-file-if-exists=.env src/main.ts",
     "inbox": "node src/inbox-cli.ts",
-    "knowledge": "node src/knowledge-cli.ts"
+    "knowledge": "node src/knowledge-cli.ts",
+    "acquisition": "node src/acquisition-cli.ts",
+    "eval": "node eval/run.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "zod": "4.3.6"
   }
 }

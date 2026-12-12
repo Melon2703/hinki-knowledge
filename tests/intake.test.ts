@@ -248,3 +248,18 @@ test("a blocked bot keeps the stored message and continues polling", async (t) =
   ]);
   assert.equal(inbox.get(submissionId)?.text, original);
 });
+
+test("Telegram review requests a linked input and returns the private message reference", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    assert.equal(body.chat_id, userId);
+    assert.equal(body.reply_markup.force_reply, true);
+    assert.match(body.reply_markup.input_field_placeholder, /Всё верно/);
+    return new Response(JSON.stringify({
+      ok: true, result: { message_id: 9, chat: { id: userId, type: "private" } },
+    }));
+  });
+  const client = telegramClient("42:synthetic");
+  const id = await client.reply(userId, "Синтетический итог", AbortSignal.timeout(1000), { forceReply: true });
+  assert.equal(id, 9);
+});

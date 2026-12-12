@@ -5,7 +5,9 @@ import type { telegramClient } from "./telegram.ts";
 
 type Intake = {
   botId: number;
+  allowed?: (authorId: number, chatId: number) => boolean;
   save: (item: Submission) => void;
+  receivePrivate?: (item: Submission, replyTo?: number) => { chatId: number; text: string } | undefined;
 };
 
 const onboarding = "Привет! Напишите о месте, маршруте или поездке по Грузии обычным сообщением. Ссылку можно вставить в текст. Я подтвержу получение материала.";
@@ -16,17 +18,21 @@ export function receive(update: unknown, intake: Intake) {
   const message = privateMessage(update);
   if (!message) return;
   const { chatId, authorId, messageId, date, text } = message;
+  if (intake.allowed && !intake.allowed(authorId, chatId)) return;
   if (typeof text !== "string") return { chatId, text: textOnly };
   if (/^\/start(?:\s|$)/.test(text)) return { chatId, text: onboarding };
   if (text.length > 4096 || !text.trim()) return { chatId, text: invalidText };
 
   const id = `tg-${intake.botId}-${chatId}-${messageId}`;
-  intake.save({
+  const item = {
     id, botId: intake.botId, chatId, messageId, authorId,
     sentAt: new Date(date * 1000).toISOString(),
     receivedAt: new Date().toISOString(),
     text,
-  });
+  };
+  if (intake.receivePrivate) return intake.receivePrivate(item,
+    message.replyTo?.botId === intake.botId ? message.replyTo.messageId : undefined);
+  intake.save(item);
   return { chatId, text: "Материал получен. Спасибо!" };
 }
 
