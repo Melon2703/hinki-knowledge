@@ -1,0 +1,19 @@
+{
+  "name": "hinki-knowledge",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.3.0"
+  },
+  "packageManager": "pnpm@11.20.0",
+  "scripts": {
+    "check": "tsc --noEmit && pnpm test",
+    "test": "node --test",
+    "bot": "node --env-file-if-exists=.env src/main.ts",
+    "inbox": "node src/inbox-cli.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}
