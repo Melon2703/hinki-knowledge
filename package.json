@@ -10,7 +10,8 @@
     "check": "tsc --noEmit && pnpm test",
     "test": "node --test",
     "bot": "node --env-file-if-exists=.env src/main.ts",
-    "inbox": "node src/inbox-cli.ts"
+    "inbox": "node src/inbox-cli.ts",
+    "knowledge": "node src/knowledge-cli.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

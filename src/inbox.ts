@@ -18,7 +18,7 @@ export type Submission = {
 
 type StoredSubmission = Omit<Submission, "text"> & { textJson: string };
 
-export function openInbox(path: string, readOnly = false) {
+export function openInboxDatabase(path: string, readOnly = false) {
   if (!readOnly) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path, { readOnly });
   try {
@@ -39,37 +39,46 @@ export function openInbox(path: string, readOnly = false) {
       `);
     }
 
-    return {
-      save(item: Submission) {
-        db.prepare(`
-          INSERT INTO submissions
-            (id, botId, chatId, messageId, authorId, sentAt, receivedAt, textJson)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO NOTHING
-        `).run(
-          item.id, item.botId, item.chatId, item.messageId, item.authorId,
-          item.sentAt, item.receivedAt, JSON.stringify(item.text),
-        );
-      },
-      list() {
-        return db.prepare(`
-          SELECT id, authorId, sentAt, receivedAt
-          FROM submissions ORDER BY receivedAt, id
-        `).all();
-      },
-      get(id: string) {
-        const row = db.prepare("SELECT * FROM submissions WHERE id = ?").get(id) as StoredSubmission | undefined;
-        if (!row) return;
-        // JSON escapes embedded NULs, which Node 24.3 truncates when reading SQLite TEXT.
-        const { textJson, ...metadata } = row;
-        return { ...metadata, text: JSON.parse(textJson) as string };
-      },
-      close() {
-        db.close();
-      },
-    };
+    return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+export function getSubmission(db: DatabaseSync, id: string): Submission | undefined {
+  const row = db.prepare("SELECT * FROM submissions WHERE id = ?").get(id) as StoredSubmission | undefined;
+  if (!row) return;
+  // JSON escapes embedded NULs, which Node 24.3 truncates when reading SQLite TEXT.
+  const { textJson, ...metadata } = row;
+  return { ...metadata, text: JSON.parse(textJson) as string };
+}
+
+export function openInbox(path: string, readOnly = false) {
+  const db = openInboxDatabase(path, readOnly);
+  return {
+    save(item: Submission) {
+      db.prepare(`
+        INSERT INTO submissions
+          (id, botId, chatId, messageId, authorId, sentAt, receivedAt, textJson)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO NOTHING
+      `).run(
+        item.id, item.botId, item.chatId, item.messageId, item.authorId,
+        item.sentAt, item.receivedAt, JSON.stringify(item.text),
+      );
+    },
+    list() {
+      return db.prepare(`
+        SELECT id, authorId, sentAt, receivedAt
+        FROM submissions ORDER BY receivedAt, id
+      `).all();
+    },
+    get(id: string) {
+      return getSubmission(db, id);
+    },
+    close() {
+      db.close();
+    },
+  };
 }
