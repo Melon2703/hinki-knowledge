@@ -6,9 +6,11 @@ import { receive } from "../src/bot.ts";
 import { openInboxDatabase } from "../src/inbox.ts";
 import { localModel } from "../src/proposal.ts";
 
-const [model, digest] = process.argv.slice(2);
+const [model, digest, scenario = "snow"] = process.argv.slice(2);
+assert.ok(["snow", "vardzia"].includes(scenario), "Use snow or vardzia.");
+const vardzia = scenario === "vardzia";
 const generate = localModel(model, digest);
-const signal = AbortSignal.timeout(180_000);
+const signal = AbortSignal.timeout(process.env.HINKI_OLLAMA_THINK === "1" ? 750_000 : 260_000);
 process.umask(0o077);
 const root = resolve("data/eval");
 mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -17,7 +19,9 @@ const path = join(local, "inbox.sqlite");
 const directory = join(local, "exports");
 const botId = 42;
 const author = 101;
-const source = "На тропе к водопаду в Сванетии в мае иногда лежит снег.";
+const source = vardzia ? "В Вардзию советую приезжать утром, особенно летом: днём больше людей."
+  : "На тропе к водопаду в Сванетии в мае иногда лежит снег.";
+const correction = "Особенно в августе, а не всё лето.";
 const open = () => openAcquisition(path, directory, botId, (id) => id === author ? { classification: "authorized-test" } : undefined);
 let service = open();
 let messages = 100;
@@ -42,11 +46,27 @@ try {
   receiveFixture(source);
   await service.processOne(generate, signal);
   await outbound();
-  assert.match(last.text, /Сванети/iu);
-  assert.match(last.text, /снег/iu);
-  assert.match(last.text, /мае/iu);
-  assert.match(last.text, /иногда|может/iu);
-  assert.doesNotMatch(last.text, /всегда|небезопас|закрыт/iu);
+  console.log(JSON.stringify({ scenario, stage: "initial", directory: local, review: last.text }));
+  if (vardzia) {
+    assert.match(last.text, /Вардзи/iu);
+    assert.match(last.text, /утр/iu);
+    assert.match(last.text, /летом/iu);
+    receiveFixture(correction, last.id);
+    await service.processOne(generate, signal);
+    await outbound();
+    console.log(JSON.stringify({ scenario, stage: "correction", review: last.text }));
+    assert.match(last.text, /Вардзи/iu);
+    assert.match(last.text, /утр/iu);
+    assert.match(last.text, /август/iu);
+    assert.match(last.text, /дн[её]м.*(?:люд|посетит|турист)/iu);
+    assert.doesNotMatch(last.text, /особенно летом|только в августе/iu);
+  } else {
+    assert.match(last.text, /Сванети/iu);
+    assert.match(last.text, /снег/iu);
+    assert.match(last.text, /мае/iu);
+    assert.match(last.text, /иногда|может/iu);
+    assert.doesNotMatch(last.text, /всегда|небезопас|закрыт/iu);
+  }
   const exactReview = last.text;
   service.close();
   service = open();
@@ -60,9 +80,11 @@ try {
   const record = JSON.parse(readFileSync(join(directory, file), "utf8"));
   assert.equal(record.review.exactText, exactReview);
   assert.equal(record.claims.length, 1);
-  assert.equal(record.claims[0].entity.name, "Сванетия");
-  assert.equal(record.claims[0].kind, "observation");
-  assert.equal(record.claims[0].evidence[0].excerpt, source);
+  assert.equal(record.claims[0].entity.name, vardzia ? "Вардзия" : "Сванетия");
+  assert.equal(record.claims[0].kind, vardzia ? "recommendation" : "observation");
+  const evidence = record.claims[0].evidence.map((entry: { excerpt: string }) => entry.excerpt);
+  if (vardzia) assert.ok(evidence.includes(correction));
+  else assert.deepEqual(evidence, [source]);
   const db = openInboxDatabase(path, true);
   try {
     assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");

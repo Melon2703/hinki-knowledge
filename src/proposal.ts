@@ -64,14 +64,24 @@ Example: a review says it is quieter before noon, especially in spring. A correc
 
 export const ollamaOptions = { num_ctx: 4096, num_predict: 1400, temperature: 0, seed: 42 };
 
+export function ollamaConfiguration() {
+  const think = process.env.HINKI_OLLAMA_THINK === "1";
+  const num_predict = Number(process.env.HINKI_OLLAMA_NUM_PREDICT ?? ollamaOptions.num_predict);
+  if (!Number.isInteger(num_predict) || num_predict < 1 || num_predict > ollamaOptions.num_ctx) {
+    throw new Error("Invalid Ollama generation limit.");
+  }
+  return { think, options: { ...ollamaOptions, num_predict }, timeoutMs: think ? 360_000 : 120_000 };
+}
+
 export function localModel(model: string, digest: string, measure?: (data: Record<string, unknown>) => void): Provider {
   if (!/^[\w.-]+:[\w.-]+$/u.test(model) || /cloud/i.test(model) || !/^[a-f0-9]{64}$/.test(digest)) {
     throw new Error("Use a local model tag and a full pinned digest.");
   }
   const port = Number(process.env.HINKI_OLLAMA_PORT ?? "11434");
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid Ollama loopback port.");
+  const { think, options, timeoutMs } = ollamaConfiguration();
   return async (context, signal) => {
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const base = `http://127.0.0.1:${port}/api`;
     const request = { signal: timeout, redirect: "error" as const };
     const inventory = await fetch(base + "/tags", request);
@@ -91,7 +101,7 @@ export function localModel(model: string, digest: string, measure?: (data: Recor
     const response = await fetch(base + "/chat", {
       ...request, method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        model, stream: false, think: false, keep_alive: "3m", options: ollamaOptions,
+        model, stream: false, think, keep_alive: "3m", options,
         format: z.toJSONSchema(wireSchema, { target: "draft-07" }),
         messages: [
           { role: "system", content: context.focus === "correction" ? correctionInstruction + "\n\n" + instruction.split("Example source")[0] : instruction },
@@ -115,12 +125,15 @@ export function localModel(model: string, digest: string, measure?: (data: Recor
       await reader.cancel();
     }
     const result: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (isRecord(result)) {
+      measure?.(Object.fromEntries(["total_duration", "load_duration", "prompt_eval_count", "eval_count", "eval_duration", "done_reason"]
+        .map((key) => [key, result[key]])));
+    }
     if (!isRecord(result) || !isRecord(result.message) || result.done !== true || result.done_reason !== "stop"
       || typeof result.message.content !== "string" || result.message.content.length > 20_000) {
       throw new Error("Invalid or truncated generation.");
     }
-    measure?.(Object.fromEntries(["total_duration", "load_duration", "prompt_eval_count", "eval_count", "eval_duration"]
-      .map((key) => [key, result[key]])));
+
     const proposal = wireSchema.parse(JSON.parse(result.message.content));
     return {
       ...proposal,

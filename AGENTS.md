@@ -14,3 +14,19 @@ This workspace collects and develops travel knowledge about Georgia for Hinki. U
 
 - Use synthetic materials until the model and live workflow have passed the documented gates. On failures, inspect local queue and review status before retrying. Follow the README for backups and recovery.
 - Historical manual cases may still be inspected and recovered with the legacy knowledge CLI. Retain actual approval evidence and ask the founder before any legacy outbound relay.
+
+## Implementation Plan
+
+The implementation specification and execution roadmap are defined in `docs/implementation-plan.md`.
+
+When the user requests a specific phase or stage:
+
+- Follow the development session protocol defined in Section 14.0.
+- Read the relevant specification sections and `IMPLEMENTATION_STATUS.md`, if present.
+- Inspect the current implementation and verify prerequisites.
+- Execute only the requested phase or stage.
+- Verify its acceptance criteria and run the required tests.
+- Update `IMPLEMENTATION_STATUS.md` before completing the session.
+- Do not proceed to subsequent stages automatically.
+
+Communicate with the user in Russian. Keep code, technical documentation, and implementation artifacts in English.

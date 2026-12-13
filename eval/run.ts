@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { localModel, ollamaOptions, promptVersion, proposalSchema } from "../src/proposal.ts";
+import { localModel, ollamaConfiguration, promptVersion, proposalSchema } from "../src/proposal.ts";
 import type { Claim } from "../src/proposal.ts";
 import { baseline, holdout } from "./fixtures.ts";
 
@@ -12,13 +12,14 @@ const cases = selection === "all" ? [...baseline, ...holdout]
     : [...baseline, ...holdout].filter((item) => selection.split(",").includes(item.id));
 if (!cases.length) throw new Error("No eval cases selected.");
 let timing: Record<string, unknown>;
+const configuration = ollamaConfiguration();
 const provider = localModel(model, digest, (result) => { timing = result; });
 const ratio = (correct: number, total: number) => ({ correct, total });
 const total = { valid: 0, cases: 0, extracted: 0, expected: 0, matched: 0, qualifiers: 0,
   expectedQualifiers: 0, actions: 0, forbidden: 0, routes: 0, routeCases: 0, entities: 0, entityCases: 0,
   corrections: 0, correctionCases: 0 };
 const latencies: number[] = [];
-console.log(JSON.stringify({ model, digest, options: ollamaOptions, promptVersion, selection, repeats, correctionFocus }));
+console.log(JSON.stringify({ model, digest, ...configuration, promptVersion, selection, repeats, correctionFocus }));
 
 for (let repeat = 1; repeat <= repeats; repeat++) {
   for (const item of cases) {
@@ -26,14 +27,16 @@ for (let repeat = 1; repeat <= repeats; repeat++) {
     const failures: string[] = [];
     const sources = item.lines.map((text, index) => ({ source: index + 1, text }));
     let claims: Claim[] = [];
+    let dialogue: { action: string; response: string; question: string | null } | undefined;
     total.cases++;
     try {
       timing = {};
       const proposal = proposalSchema.parse(await provider({
         sources, candidates: item.candidates ?? [], linkedReview: item.linkedReview,
         focus: correctionFocus && item.correction ? "correction" : undefined,
-      }, AbortSignal.timeout(125_000)));
+      }, AbortSignal.timeout(configuration.timeoutMs + 5000)));
       claims = proposal.claims;
+      dialogue = { action: proposal.action, response: proposal.response, question: proposal.question };
       const valid = claims.every((claim) => claim.evidence.every(({ source, quote }) => sources[source - 1]?.text.includes(quote)));
       if (valid) total.valid++;
       else failures.push("grounding");
@@ -86,7 +89,7 @@ for (let repeat = 1; repeat <= repeats; repeat++) {
     if (item.correction) total.correctionCases++;
     const ms = Math.round(performance.now() - start);
     latencies.push(ms);
-    console.log(JSON.stringify({ case: item.id, repeat, ms, ...timing!, failures, claims }));
+    console.log(JSON.stringify({ case: item.id, repeat, ms, ...timing!, dialogue, failures, claims }));
   }
 }
 latencies.sort((a, b) => a - b);

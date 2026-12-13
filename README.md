@@ -87,3 +87,27 @@ The two targeted 4B repeats covered Martvili, ambiguous identity and correction,
 Software verification passed all 18 offline tests. The Ollama-backed synthetic cycle produced a Svaneti observation preserving “in May” and “sometimes,” processed a scripted explicit confirmation after reopening SQLite, and wrote Markdown/JSON with the exact excerpt. A separate Mtskheta cycle verified transport and persistence but revealed degraded wording. Both cycles used synthetic transport and confirmation. SQLite backup/restore checks preserved a pending Telegram review and the confirmed synthetic record in disposable copies.
 
 The authorized live Telegram trial delivered a Vardzia review. The first wording corrupted the place name, and the model failed to apply a short August correction. The bot preserved both originals, closed the unsuitable review and successfully generated a new review from the contributor's full restatement. Unlinked confirmation messages stayed in the inbox without committing the claim. The transport now requests a linked reply field for new summaries, and automated tests verify the Telegram request and message reference. A live client check of that new UI path is pending.
+
+## Qwen3.5 9B local upgrade
+
+The exact target is the official [qwen3.5:9b-q4_K_M](https://ollama.com/library/qwen3.5:9b-q4_K_M). Ollama 0.18.1 reproduced HTTP 412 on this tag with a message requiring a newer version. The workspace uses the verified [Ollama 0.40.22 release](https://github.com/ollama/ollama/releases/tag/v0.40.22) side by side with the existing installation. The Darwin archive SHA-256 is `52d17a0e4611b998c30aab437361a93503e0a9d0c9dc89e8f7eec21794aaa042`. The extracted binary is in ignored `data/ollama-v0.40.22/`.
+
+Start the server from a local Terminal with Metal access:
+
+```sh
+OLLAMA_HOST=127.0.0.1:11436 OLLAMA_NO_CLOUD=1 OLLAMA_NOPRUNE=1 \
+  OLLAMA_MODELS="$PWD/data/ollama-models" OLLAMA_NUM_PARALLEL=1 \
+  OLLAMA_MAX_LOADED_MODELS=1 data/ollama-v0.40.22/ollama serve
+```
+
+In a second Terminal:
+
+```sh
+export OLLAMA_HOST=127.0.0.1:11436 HINKI_OLLAMA_PORT=11436
+tag=qwen3.5:9b-q4_K_M
+data/ollama-v0.40.22/ollama pull "$tag"
+digest=$(curl -fsS http://127.0.0.1:11436/api/tags | jq -er --arg tag "$tag" '.models[] | select(.name == $tag) | .digest')
+HINKI_OLLAMA_THINK=0 HINKI_OLLAMA_NUM_PREDICT=1400 pnpm eval "$tag" "$digest" all
+```
+
+The baseline keeps prompt v3, the same schema, 4,096 context tokens, seed 42 and temperature zero. `HINKI_OLLAMA_THINK=1` enables a local thinking run. `HINKI_OLLAMA_NUM_PREDICT` defaults to 1,400 and can be set up to 4,096. The evaluation logs the actual request options and termination reason. Thinking content is excluded from application and evaluation logs. The contributor allowlist and synthetic-only settings remain required for Telegram verification.
