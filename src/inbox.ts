@@ -18,25 +18,41 @@ export type Submission = {
 
 type StoredSubmission = Omit<Submission, "text"> & { textJson: string };
 
+export function createSubmissionsTable(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS submissions (
+      id TEXT PRIMARY KEY NOT NULL,
+      botId INTEGER NOT NULL,
+      chatId INTEGER NOT NULL,
+      messageId INTEGER NOT NULL,
+      authorId INTEGER NOT NULL,
+      sentAt TEXT NOT NULL,
+      receivedAt TEXT NOT NULL,
+      textJson TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+export function inboxTransaction<T>(db: DatabaseSync, run: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = run();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function openInboxDatabase(path: string, readOnly = false) {
   if (!readOnly) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path, { readOnly });
   try {
     db.exec("PRAGMA busy_timeout = 5000");
     if (!readOnly) {
-      db.exec(`
-        PRAGMA synchronous = EXTRA;
-        CREATE TABLE IF NOT EXISTS submissions (
-          id TEXT PRIMARY KEY NOT NULL,
-          botId INTEGER NOT NULL,
-          chatId INTEGER NOT NULL,
-          messageId INTEGER NOT NULL,
-          authorId INTEGER NOT NULL,
-          sentAt TEXT NOT NULL,
-          receivedAt TEXT NOT NULL,
-          textJson TEXT NOT NULL
-        ) STRICT;
-      `);
+      db.exec("PRAGMA synchronous = EXTRA");
+      createSubmissionsTable(db);
     }
 
     return db;

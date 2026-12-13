@@ -57,9 +57,16 @@ async function sendReply(
   console.error("Telegram reply failed.");
 }
 
-export async function poll(
-  telegram: ReturnType<typeof telegramClient>,
-  intake: Intake,
+export function poll(telegram: ReturnType<typeof telegramClient>, intake: Intake, signal: AbortSignal) {
+  return pollUpdates(telegram, async (update) => {
+    const reply = receive(update, intake);
+    if (reply) await sendReply(telegram, reply, signal);
+  }, signal);
+}
+
+export async function pollUpdates(
+  telegram: Pick<ReturnType<typeof telegramClient>, "getUpdates">,
+  handle: (update: Record<string, unknown>) => Promise<void>,
   signal: AbortSignal,
 ) {
   let offset: number | undefined;
@@ -72,10 +79,9 @@ export async function poll(
       if (updates.length === 0) offset = undefined;
       for (const update of updates) {
         signal.throwIfAborted();
-        if (!isRecord(update) || !isTelegramId(update.update_id)) continue;
+        if (!isRecord(update) || !isTelegramId(update.update_id) || update.update_id === Number.MAX_SAFE_INTEGER) continue;
         // A failed commit leaves this update unconfirmed so Telegram can redeliver it.
-        const reply = receive(update, intake);
-        if (reply) await sendReply(telegram, reply, signal);
+        await handle(update);
         offset = update.update_id + 1;
         lastProcessedAt = Date.now();
       }

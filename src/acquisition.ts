@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DatabaseSync } from "node:sqlite";
-import { getSubmission, openInboxDatabase, saveSubmission } from "./inbox.ts";
+import { getSubmission, inboxTransaction as transaction, openInboxDatabase, saveSubmission } from "./inbox.ts";
 import type { Submission } from "./inbox.ts";
 import { proposalSchema } from "./proposal.ts";
 import type { Claim, Context, Provider } from "./proposal.ts";
@@ -50,18 +50,6 @@ const reviewInstruction = "Если всё верно, ответьте на э�
 class InvalidProposal extends Error {}
 
 const stopKind = { place: "место", activity: "занятие", transfer: "переезд" };
-
-function transaction<T>(db: DatabaseSync, run: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = run();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
 
 function migrate(db: DatabaseSync) {
   transaction(db, () => {

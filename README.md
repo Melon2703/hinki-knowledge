@@ -50,6 +50,28 @@ before validating, rolling back, or reusing the workspace. Stage 1.1 initializes
 an empty host Git commit and exposes validation, while turn commits and
 rollback belong to Stage 1.3.
 
+## Stage 1.2 offline topic check
+
+```sh
+node --test tests/topic-state.test.ts
+```
+
+The fixtures exercise topic polling, SQLite reopen, grants and Telegram
+request bodies without credentials. The topic intake uses its own host-only
+database outside the checkout and Codex workspace. It accepts one original per
+queued turn using the trusted synthetic account allowlist and start time.
+`pnpm bot` remains the legacy unthreaded entry point. Stage 1.3 connects the
+topic intake to the durable Codex worker in an authorized synthetic setup.
+
+Explicit routes carry the observed thread ID in every send or typing request.
+The default lane omits the thread field. A send is recorded as delivered after
+Telegram returns a message ID for the expected private chat and lane. Ambiguous
+results can leave a visible duplicate on retry. A permanent failure holds
+later deliveries in that topic while delivery continues for other topics.
+[Telegram message transport](https://core.telegram.org/bots/api#sendmessage)
+and [typing transport](https://core.telegram.org/bots/api#sendchataction)
+describe the Bot API fields.
+
 ## Legacy operation and recovery
 
 `pnpm bot` starts the legacy service and reads the ignored `.env`; live operation requires founder authorization. The `inbox`, `acquisition` and `knowledge` pnpm commands provide legacy inspection and recovery. Inspect queue and review state before retrying. Keep `data/`, generated `knowledge/` exports and credentials private. Before migrating a database, make a consistent SQLite backup, verify it read-only with `PRAGMA integrity_check`, and test recovery on a disposable copy. Retain the original, existing exports and approval history.
