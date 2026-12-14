@@ -8,16 +8,54 @@ import { isTelegramId, privateTopicUpdate, TelegramError, telegramClient } from 
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { topicPromptVersion, withTopicWorker } from "../src/topic-worker.ts";
+import { reserveBot, withServiceLease } from "../src/topic-service.ts";
 
 async function main() {
-  const [action, root, argument] = process.argv.slice(2);
-  if (!root) throw new Error("Usage: node eval/stage13-demo.ts <init|auth|serve|inspect|recover-running|retry> <absolute runtime root> [argument]");
+  const [action, root, argument, role] = process.argv.slice(2);
+  if (!root) throw new Error("Usage: node eval/stage13-demo.ts <init|auth|serve|inspect|recover-running|retry|invite:create|invite:list|invite:revoke|access:revoke> <absolute runtime root> [argument]");
   if (action === "init") {
     initializeRuntimeWorkspace(root, "synthetic");
     return;
   }
   const workspace = openRuntimeWorkspace(root, "synthetic", true);
   const path = join(workspace.host, "stage13-topics.sqlite");
+  if (action?.startsWith("invite:") || action === "access:revoke") {
+    const token = process.env.HINKI_STAGE13_TEST_BOT_TOKEN;
+    const botId = Number(process.env.HINKI_STAGE13_TEST_BOT_ID);
+    if (!isTelegramId(botId)) throw new Error("Configure the disposable bot ID.");
+    process.umask(0o077);
+    const state = openTopicState(path, { botId, grantFor: () => undefined });
+    try {
+      switch (action) {
+        case "invite:create": {
+          if (argument !== "--role" || role !== "expert" || !token?.startsWith(botId + ":")
+            || !/^[0-9]+:[a-zA-Z0-9_-]+$/.test(token)) {
+            throw new Error("Set the token for the authorized disposable bot and pass --role expert.");
+          }
+          const identity = await telegramClient(token).getMe(AbortSignal.timeout(10_000));
+          if (identity.id !== botId) throw new Error("Configure the disposable bot ID to match getMe.");
+          const invite = state.enrollment.create(identity.username);
+          console.log(invite.id);
+          console.log(invite.link);
+          break;
+        }
+        case "invite:list":
+          console.table(state.enrollment.list());
+          break;
+        case "invite:revoke":
+          if (!argument || !state.enrollment.revoke(argument)) throw new Error("No unused invite found.");
+          break;
+        case "access:revoke":
+          if (!argument || !state.enrollment.revokeAccess(argument)) throw new Error("No enrolled access found.");
+          break;
+        default:
+          throw new Error("Unknown Stage 2.1 operator command.");
+      }
+    } finally {
+      state.close();
+    }
+    return;
+  }
   if (action === "inspect") {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
@@ -26,6 +64,7 @@ async function main() {
           CASE WHEN t.sessionId IS NULL THEN NULL ELSE dense_rank() OVER (ORDER BY t.sessionId) END AS session,
           json_extract(e.preparedJson, '$.usage.input_tokens') AS inputTokens,
           json_extract(e.preparedJson, '$.usage.output_tokens') AS outputTokens,
+          (SELECT count(*) FROM topic_turn_inputs i WHERE i.turnId = t.id) AS batchSize,
           (SELECT count(*) FROM topic_outbox o WHERE o.turnId = t.id AND o.state = 'sent') AS sent,
           (SELECT count(*) FROM topic_outbox o WHERE o.turnId = t.id AND o.uncertain = 1) AS uncertain
         FROM topic_turns t JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON e.turnId = t.id
@@ -81,7 +120,15 @@ async function main() {
 
   const settings = resolveCodexSettings(process.env.HINKI_CODEX_MODEL, process.env.HINKI_CODEX_REASONING_EFFORT);
   const { model, modelReasoningEffort } = settings;
+  const enrollmentEnabled = process.env.HINKI_STAGE21_TEST_ENROLLMENT === "1";
+  const telegram = action === "serve" ? telegramClient(token!) : undefined;
+  const delayNoticeMs = Number(process.env.HINKI_TOPIC_DELAY_NOTICE_MS ?? 30_000);
+  if (!Number.isSafeInteger(delayNoticeMs) || delayNoticeMs < 1) throw new Error("Invalid topic delay notice interval.");
   const state = openTopicState(path, {
+    batching: {
+      quietMs: Number(process.env.HINKI_TOPIC_QUIET_MS ?? 4_000),
+      capMs: Number(process.env.HINKI_TOPIC_CAP_MS ?? 15_000),
+    },
     botId, grantFor: (id) => id === authorId ? { id: grantId, from, classification: "authorized-test" } : undefined,
   });
   try {
@@ -89,6 +136,7 @@ async function main() {
       workspace, state, runtime: createCodexRuntime(workspace, settings), authorId, grantId,
       runtimeKey: `codex-sdk-0.177.4-${model}-${modelReasoningEffort}-${topicPromptVersion}-${context}-${from}`,
       inlineContext: context === "inline",
+      statusTransport: telegram, delayNoticeMs,
       interruptedWritersStopped: action === "recover-running",
     }, async (worker) => {
       if (action === "recover-running") return;
@@ -96,15 +144,16 @@ async function main() {
         if (!argument || !worker.retryTurn(argument)) throw new Error("No eligible failed turn found.");
         return;
       }
-      const telegram = telegramClient(token!);
+      const transport = telegram;
+      if (!transport) throw new Error("Synthetic Telegram transport is missing.");
       const shutdown = new AbortController();
       const stop = () => shutdown.abort();
       const signal = shutdown.signal;
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
-      async function processQueue() {
+      async function processQueue(client: NonNullable<typeof transport>) {
         while (!signal.aborted) {
-          if (await worker.deliverNext(telegram, signal)) continue;
+          if (await worker.deliverNext(client, signal)) continue;
           if (signal.aborted) break;
           if (await worker.runNext(AbortSignal.any([signal, AbortSignal.timeout(180_000)]))) continue;
           await delay(250, undefined, { signal });
@@ -113,14 +162,18 @@ async function main() {
       try {
         const guardedTelegram = {
           ...telegram,
-          async getUpdates(offset: number | undefined, timeout: number, pollingSignal: AbortSignal) {
-            const batch = await telegram.getUpdates(offset, timeout, pollingSignal);
+          async getUpdates(offset: number | undefined, timeout: number, pollingSignal: AbortSignal, topics?: boolean) {
+            const batch = await telegram.getUpdates(offset, timeout, pollingSignal, topics);
             for (const update of batch) {
               const event = privateTopicUpdate(update);
+              const authorized = event && state.access(event.authorId, event.chatId, event.date);
+              // The enrollment exercise permits pending accounts through to the host-only handler.
+              if (!authorized && enrollmentEnabled) continue;
               const inFixture = !fixture || (event && "route" in event && event.route.threadId === fixture.threadId
                 && (event.kind === "service"
-                  || (event.kind === "message" && typeof event.text === "string" && fixture.messages.includes(event.text))));
-              if (!event || !inFixture || !state.access(event.authorId, event.chatId, event.date)) {
+                  || ((event.kind === "message" || event.kind === "edit") && typeof event.text === "string"
+                    && fixture.messages.includes(event.text))));
+              if (!authorized || !inFixture) {
                 console.error("Synthetic polling stopped with an update outside the test grant.");
                 throw new TelegramError(409);
               }
@@ -128,7 +181,7 @@ async function main() {
             return batch;
           },
         };
-        const tasks = [pollTopicIntake(guardedTelegram, state, signal), processQueue()].map(async (task) => {
+        const tasks = [pollTopicIntake(guardedTelegram, state, signal), processQueue(transport)].map(async (task) => {
           try { await task; }
           catch (error) {
             if (!(signal.aborted && error instanceof Error && error.name === "AbortError")) throw error;
@@ -149,9 +202,17 @@ async function main() {
   }
 }
 
-await main().catch((error: unknown) => {
+const execute = process.argv[2] === "serve" ? () => withServiceLease(async () => {
+  const root = process.argv[3];
+  const botId = Number(process.env.HINKI_STAGE13_TEST_BOT_ID);
+  if (!root || !isTelegramId(botId)) throw new Error("Configure the disposable runtime and bot ID.");
+  if (process.env.TELEGRAM_BOT_TOKEN?.startsWith(botId + ":")) throw new Error("Configure the disposable bot separately from legacy.");
+  reserveBot(openRuntimeWorkspace(root, "synthetic"), botId);
+  await main();
+}) : main;
+await execute().catch((error: unknown) => {
   // Errors containing a Telegram request URL, original or candidate reply must not reach logs.
-  if (error instanceof Error && (/^(?:Usage: |Invalid Codex model|Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Set the synthetic context mode|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
+  if (error instanceof Error && (/^(?:Usage: |Invalid Codex model|Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Set the synthetic context mode|Verify all former|No eligible|No unused invite|No enrolled access|Invalid topic|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
     console.error(error.message);
   } else {
     console.error("Stage 1.3 command failed. Inspect only the disposable workspace and host state.");

@@ -1,123 +1,183 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
-import { DatabaseSync, backup } from "node:sqlite";
+import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { z } from "zod";
-import { openAcquisition } from "./acquisition.ts";
-import type { Grant } from "./acquisition.ts";
-import { poll } from "./bot.ts";
-import { inboxPath, openInboxDatabase, saveSubmission } from "./inbox.ts";
-import { localModel } from "./proposal.ts";
-import { isTelegramId, telegramClient, TelegramError } from "./telegram.ts";
+import { DatabaseSync } from "node:sqlite";
+import { createCodexRuntime, resolveCodexSettings } from "./codex-runtime.ts";
+import { initializeRuntimeWorkspace, openRuntimeWorkspace } from "./runtime-workspace.ts";
+import type { RuntimeScope } from "./runtime-workspace.ts";
+import { TelegramError, isTelegramId } from "./telegram.ts";
+import { openTopicState } from "./topic-state.ts";
+import { topicPromptVersion, withTopicWorker } from "./topic-worker.ts";
+import { backupTopics, restoreTopics, topicDatabaseName } from "./topic-checkpoint.ts";
+import { configuredTelegram, reserveBot, serveTopics, verifyCodex, verifyTelegram, withServiceLease } from "./topic-service.ts";
 
-const controller = new AbortController();
-process.once("SIGINT", () => controller.abort());
-process.once("SIGTERM", () => controller.abort());
 process.umask(0o077);
+const shutdown = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => shutdown.abort());
 
-const exportDirectory = fileURLToPath(new URL("../knowledge/acquisition/", import.meta.url));
-const dataDirectory = fileURLToPath(new URL("../data/", import.meta.url));
-
-async function main() {
-  const token = process.env.TELEGRAM_BOT_TOKEN ?? "";
-  const tokenMatch = /^(\d+):[A-Za-z0-9_-]+$/.exec(token);
-  const botId = Number(tokenMatch?.[1]);
-  if (!isTelegramId(botId)) throw new Error("Telegram token is missing.");
-  const telegram = telegramClient(token);
-  const signal = controller.signal;
-  const rawIds = (process.env.HINKI_TEST_IDS ?? "").trim();
-  const ids = rawIds ? rawIds.split(",").map((id) => Number(id.trim())) : [];
-  if (ids.some((id) => !isTelegramId(id))) throw new Error("Invalid test contributor ID.");
-  const grants = new Map<number, Grant>(ids.map((id) => [id, { classification: "authorized-test" }]));
-  if (process.env.HINKI_EXPERTS === "1") {
-    const consent = z.array(z.strictObject({
-      authorId: z.int().positive(), consentAt: z.iso.datetime({ offset: true }),
-      rights: z.string().trim().min(1).max(1000), consentReference: z.string().trim().min(1).max(500),
-    })).max(20).parse(JSON.parse(readFileSync(join(dataDirectory, "contributors.json"), "utf8")));
-    for (const { authorId, consentAt, rights, consentReference } of consent) {
-      if (grants.has(authorId) || Date.parse(consentAt) > Date.now()) throw new Error("Invalid contributor grant.");
-      grants.set(authorId, { classification: "expert", consentAt, rights, consentReference });
-    }
-  }
-  const enabled = process.env.HINKI_AUTONOMOUS === "1" && grants.size > 0;
-  const from = process.env.HINKI_TEST_FROM;
-  if (enabled && ids.length && (!from || !Number.isFinite(Date.parse(from)))) throw new Error("Set a start time for the synthetic test.");
-  const allowed = (author: number, chat: number) => author === chat && grants.has(author);
-  const model = enabled ? localModel(process.env.HINKI_MODEL ?? "", process.env.HINKI_MODEL_DIGEST ?? "") : undefined;
-
-  mkdirSync(dataDirectory, { mode: 0o700, recursive: true });
-  // An OS-backed SQLite lock is released even after an unclean process exit.
-  const lease = new DatabaseSync(join(dataDirectory, "poller.sqlite"));
+function inspect(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
   try {
-    lease.exec("BEGIN EXCLUSIVE");
-    const db = openInboxDatabase(inboxPath);
-    try {
-      if (!model) {
-        const open = process.env.HINKI_OPEN_INTAKE === "1" && grants.size === 0 && process.env.HINKI_EXPERTS !== "1";
-        console.log("Polling Telegram in intake-only mode. Press Ctrl+C to stop.");
-        await poll(telegram, {
-          botId, allowed: (author, chat) => (open && author === chat) || allowed(author, chat), save: () => {},
-          receivePrivate(item) {
-            const minute = new Date(Date.now() - 60_000).toISOString();
-            const day = new Date(Date.now() - 86_400_000).toISOString();
-            const count = db.prepare(`
-              SELECT count(*) AS daily, count(*) FILTER (WHERE receivedAt > ?) AS minute
-              FROM submissions WHERE botId = ? AND receivedAt > ?
-            `).get(minute, botId, day);
-            if (Number(count?.minute) >= 30 || (open && Number(count?.daily) >= 300)) return;
-            saveSubmission(db, item);
-            return { chatId: item.chatId, text: "Материал получен. Спасибо!" };
-          },
-        }, signal);
-        return;
-      }
-      if (!db.prepare("SELECT name FROM sqlite_master WHERE name = 'acquisition_schema'").get()) {
-        const directory = join(dataDirectory, "backups");
-        mkdirSync(directory, { mode: 0o700, recursive: true });
-        const destination = join(directory, `before-acquisition-${randomUUID()}.sqlite`);
-        await backup(db, destination);
-        const restored = new DatabaseSync(destination, { readOnly: true });
-        try {
-          if (restored.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok") {
-            throw new Error("Backup verification failed.");
-          }
-        } finally {
-          restored.close();
-        }
-      }
-    } finally {
-      db.close();
-    }
-    const acquisition = openAcquisition(inboxPath, exportDirectory, botId, (id) => grants.get(id));
-    console.log("Polling Telegram for authorized contributors. Press Ctrl+C to stop.");
-    const tasks = [
-      poll(telegram, {
-        botId, allowed, save: () => {},
-        receivePrivate(item, reply) {
-          const grant = grants.get(item.authorId);
-          const start = grant?.classification === "expert" ? grant.consentAt : from;
-          if (start && Date.parse(item.sentAt) >= Math.floor(Date.parse(start) / 1000) * 1000) {
-            return acquisition.accept(item, reply);
-          }
-        },
-      }, signal),
-      acquisition.run(model, telegram.reply, signal),
-    ];
-    try {
-      await Promise.race(tasks);
-    } finally {
-      controller.abort();
-      await Promise.allSettled(tasks);
-      acquisition.close();
-    }
-  } finally {
-    lease.close();
-  }
+    console.table(db.prepare(`
+      SELECT t.id AS turn, p.threadId AS lane, coalesce(e.status, 'queued') AS status, e.attempt,
+        (SELECT count(*) FROM topic_turn_inputs WHERE turnId = t.id) AS batchSize,
+        t.finalRevision AS revision,
+        (SELECT count(*) FROM topic_outbox WHERE turnId = t.id AND state = 'sent') AS sent,
+        (SELECT count(*) FROM topic_outbox WHERE turnId = t.id AND state = 'failed') AS failed,
+        (SELECT count(*) FROM topic_outbox WHERE turnId = t.id AND uncertain = 1) AS uncertain
+      FROM topic_turns t JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON e.turnId = t.id
+      ORDER BY t.rowid DESC LIMIT 100
+    `).all());
+    console.log(JSON.stringify(db.prepare(`
+      SELECT turnId, attempt, batchSize, queueMs, elapsedMs, outcome, usageSnapshot, usageDelta
+      FROM topic_attempt_metrics ORDER BY rowid DESC LIMIT 100
+    `).all(), null, 2));
+  } finally { db.close(); }
 }
 
-main().catch((error: unknown) => {
+async function main() {
+  const [action = "serve", root = process.env.HINKI_TOPIC_ROOT, argument, confirmation] = process.argv.slice(2);
+  const scope = (process.env.HINKI_TOPIC_SCOPE ?? "synthetic") as RuntimeScope;
+  if (!root) throw new Error("Set the absolute runtime root in HINKI_TOPIC_ROOT or pass it after the command.");
+  if (action === "init") {
+    initializeRuntimeWorkspace(root, scope);
+    return;
+  }
+  if (action === "restore") {
+    if (!argument) throw new Error("Pass the absolute checkpoint directory.");
+    await withServiceLease(async () => { await restoreTopics(root, scope, argument); });
+    return;
+  }
+  const workspace = openRuntimeWorkspace(root, scope, ["status", "recover-running", "access:revoke"].includes(action));
+  const path = join(workspace.host, topicDatabaseName);
+  const restored = join(workspace.host, "restored-offline");
+  const real = scope !== "synthetic";
+  const expertProcessing = real && process.env.HINKI_TOPIC_REAL_PROCESSING === "1";
+  const legacyCutover = real && process.env.HINKI_TOPIC_LEGACY_CUTOVER === "1";
+  if (action === "backup") {
+    if (!argument) throw new Error("Pass the absolute checkpoint directory.");
+    await withServiceLease(() => backupTopics(workspace, argument));
+    return;
+  }
+  if (action === "status") {
+    inspect(path);
+    if (existsSync(restored)) console.log("Restored scope is held offline.");
+    return;
+  }
+  const botId = Number(process.env.HINKI_TOPIC_BOT_ID);
+  if (!isTelegramId(botId)) throw new Error("Configure the Telegram bot ID.");
+  const authorId = Number(process.env.HINKI_TOPIC_TEST_AUTHOR_ID);
+  const grantId = process.env.HINKI_TOPIC_TEST_GRANT_ID;
+  const from = Number(process.env.HINKI_TOPIC_TEST_GRANT_FROM_MS);
+  const enrollmentEnabled = real || process.env.HINKI_TOPIC_TEST_ENROLLMENT === "1";
+  const context = process.env.HINKI_TOPIC_CONTEXT ?? "inline";
+  const delayNoticeMs = Number(process.env.HINKI_TOPIC_DELAY_NOTICE_MS ?? 30_000);
+  if (!["inline", "file"].includes(context) || !isTelegramId(delayNoticeMs)) throw new Error("Invalid topic runtime settings.");
+
+  const openState = () => openTopicState(path, {
+    expertProcessing, botId,
+    grantFor: (id) => !real && id === authorId && grantId
+      ? { classification: "authorized-test", id: grantId, from } : undefined,
+    batching: {
+      quietMs: Number(process.env.HINKI_TOPIC_QUIET_MS ?? 4_000),
+      capMs: Number(process.env.HINKI_TOPIC_CAP_MS ?? 15_000),
+    },
+  });
+
+  if (["access:revoke", "invite:revoke", "invite:list"].includes(action)) {
+    if (!existsSync(path)) throw new Error("No initialized topic state found.");
+    const state = openState();
+    try {
+      if (action === "invite:list") {
+        console.table(state.enrollment.list().map(({ id, status, authorId, expiresAt, consents }) =>
+          ({ id, status, authorId, expiresAt, consents })));
+      } else if (!argument || !(action === "access:revoke"
+        ? state.enrollment.revokeAccess(argument) : state.enrollment.revoke(argument))) {
+        throw new Error("No eligible invite or enrollment found.");
+      }
+    } finally { state.close(); }
+    return;
+  }
+
+  await withServiceLease(async () => {
+    if (action === "restore:release") {
+      if (argument !== "--reconciled-live-state" || !existsSync(restored)) throw new Error("Reconcile live authorization and delivery before releasing the restored scope.");
+      unlinkSync(restored);
+      return;
+    }
+    if (existsSync(restored)) throw new Error("Restored scope is held offline.");
+    if (!["invite:create", "access:activate", "serve", "auth", "recover-running", "retry", "outbox:retry"].includes(action)) {
+      throw new Error("Unknown topic operator command. See README.md.");
+    }
+    if (action === "auth") {
+      verifyCodex(workspace, process.env.HINKI_CODEX_CLI);
+      console.log("Pinned Codex CLI and isolated ChatGPT login verified.");
+      return;
+    }
+    if (action === "recover-running" && argument !== "--writers-stopped") throw new Error("Verify all former writers have stopped before passing --writers-stopped.");
+    if (action === "outbox:retry" && confirmation !== "--delivery-checked") throw new Error("Check Telegram delivery before retrying the saved reply.");
+    const telegram = ["serve", "invite:create"].includes(action)
+      ? configuredTelegram(botId, process.env.HINKI_TOPIC_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN, legacyCutover) : undefined;
+    const identity = telegram && await verifyTelegram(telegram, botId);
+    if (telegram) reserveBot(workspace, botId, legacyCutover);
+    const state = openState();
+    try {
+      state.verifyIntegrity();
+      if (action === "invite:create") {
+        if (!identity || !enrollmentEnabled) throw new Error("Enable onboarding for this scope before creating an invite.");
+        if (real && (state.enrollment.activation() || state.enrollment.list().some((invite) =>
+          invite.status === "enrolled" || invite.status === "unused"))) {
+          throw new Error("This expert workspace already has an invite or enrollment.");
+        }
+        const invite = state.enrollment.create(identity.username);
+        console.log(invite.id);
+        console.log(invite.link);
+        return;
+      }
+      if (action === "access:activate") {
+        if (!real || !argument || confirmation !== "--owner-authorized-release" || !state.enrollment.activate(argument)) {
+          throw new Error("Expert activation requires both current consents and explicit owner release authorization.");
+        }
+        return;
+      }
+      if (real && !expertProcessing && action === "serve" && telegram) {
+        console.log("Expert onboarding only. Processing is disabled.");
+        await serveTopics(telegram, state, undefined, true, shutdown);
+        return;
+      }
+      const activation = real ? state.enrollment.activation() : undefined;
+      const grant = real ? activation && { authorId: activation.authorId, grantId: activation.id, from: activation.approvedAt }
+        : { authorId, grantId, from };
+      if (!grant || !isTelegramId(grant.authorId) || !grant.grantId || !isTelegramId(grant.from) || grant.from > Date.now()
+        || (real && !expertProcessing)) throw new Error("Configure the authorized processing grant.");
+      const settings = resolveCodexSettings(process.env.HINKI_CODEX_MODEL, process.env.HINKI_CODEX_REASONING_EFFORT);
+      const cli = action === "serve" ? verifyCodex(workspace, process.env.HINKI_CODEX_CLI) : undefined;
+      if (action === "serve" && !state.access(grant.authorId, grant.authorId)) throw new Error("The processing grant is inactive.");
+      await withTopicWorker({
+        workspace, state, runtime: createCodexRuntime(workspace, settings, undefined, cli),
+        authorId: grant.authorId, grantId: grant.grantId,
+        runtimeKey: `codex-sdk-0.177.4-${settings.model}-${settings.modelReasoningEffort}-${topicPromptVersion}-${context}-${grant.from}`,
+        inlineContext: context === "inline", statusTransport: telegram, delayNoticeMs,
+        interruptedWritersStopped: action === "recover-running",
+      }, async (worker) => {
+        if (action === "recover-running") return;
+        if (action === "retry" || action === "outbox:retry") {
+          if (!argument || !(action === "retry" ? worker.retryTurn(argument) : worker.retryDelivery(argument))) {
+            throw new Error("No eligible failed turn or delivery found.");
+          }
+          return;
+        }
+        if (!telegram) throw new Error("Telegram service configuration is missing.");
+        console.log("Codex topic service is running. Press Ctrl+C to stop.");
+        await serveTopics(telegram, state, worker, enrollmentEnabled, shutdown);
+      });
+    } finally { state.close(); }
+  });
+}
+
+await main().catch((error: unknown) => {
   if (error instanceof TelegramError) console.error(error.message);
-  else console.error("Bot stopped. Check the token, local model configuration, database and single-poller lock.");
+  else if (error instanceof Error && /^(?:Set the absolute|Pass the absolute|No eligible|No initialized|Configure the|Another process|Unsafe (?:saved reply|prepared reply|service lease file|topic database file|legacy database file|bot registry file)|Invalid (?:topic|Codex)|Unexpected (?:Codex|knowledge|local knowledge)|Knowledge (?:work tree|Git operation)|Protected files changed|Authorization changed|Official isolated|The pinned|Telegram (?:bot belongs|service configuration)|Verify (?:Telegram|all former)|This Telegram bot|Expert legacy cutover|Enable onboarding|This expert workspace|Expert activation requires|Restored scope|Reconcile live|Check Telegram|Codex (?:access|execution)|Interrupted (?:Codex|turn)|The processing grant|SQLite and knowledge|Recover the interrupted|Checkpoint (?:scope|Git|SQLite)|Workspace belongs|Unknown topic)/.test(error.message)) {
+    console.error(error.message);
+  } else console.error("Topic service stopped. Inspect runtime configuration, storage integrity and interrupted work.");
   process.exitCode = 1;
 });

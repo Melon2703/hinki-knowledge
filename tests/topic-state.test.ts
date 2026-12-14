@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
 import type { TestContext } from "node:test";
 import { receive } from "../src/bot.ts";
 import { openInbox } from "../src/inbox.ts";
@@ -27,7 +29,7 @@ const fixture = (id: number, threadId?: number, extra: Record<string, unknown> =
   },
 });
 
-function setup(t: TestContext) {
+function setup(t: TestContext, batching = { quietMs: 0, capMs: 0 }) {
   const directory = mkdtempSync(join(tmpdir(), "hinki-topic-"));
   const states = new Set<ReturnType<typeof openTopicState>>();
   t.after(() => {
@@ -38,7 +40,7 @@ function setup(t: TestContext) {
   const grants = new Map([[user, { classification: "authorized-test" as const, id: "fixture-grant", from: date * 1000 }]]);
   let time = (date + 100) * 1000;
   const open = () => {
-    const state = openTopicState(path, { botId, grantFor: (id) => grants.get(id), now: () => time });
+    const state = openTopicState(path, { botId, batching, grantFor: (id) => grants.get(id), now: () => time });
     states.add(state);
     return { ...state, close() {
       if (states.delete(state)) state.close();
@@ -69,7 +71,8 @@ test("topic polling retains exact ordered originals and scoped reply metadata be
   const labeledA = fixture(10, 10, { text: undefined, forum_topic_created: { name: "Синтетика A" } });
   const labeledB = fixture(20, 20, { text: undefined, forum_topic_created: { name: "Синтетика B" } });
   const a = fixture(30, 10);
-  const b = fixture(31, 20, { reply_to_message: {
+  const forwarded = { type: "hidden_user", date: date - 60, sender_user_name: "Синтетический автор" };
+  const b = fixture(31, 20, { forward_origin: forwarded, reply_to_message: {
     ...labeledB.message, message_id: 29, from: { id: botId, is_bot: true },
   } });
   const general = fixture(32);
@@ -111,7 +114,7 @@ test("topic polling retains exact ordered originals and scoped reply metadata be
     // A new SQLite connection sees committed originals before Telegram discards the updates.
     const reader = openInbox(path, true);
     try {
-      assert.equal(reader.list().length, 4);
+      assert.equal(reader.list().length, 5);
       assert.equal(reader.get(`tg-${botId}-${user}-30`)?.text, original);
     } finally {
       reader.close();
@@ -128,9 +131,16 @@ test("topic polling retains exact ordered originals and scoped reply metadata be
   assert.equal(errors.mock.callCount(), 2);
   assert.doesNotMatch(JSON.stringify(errors.mock.calls.map((call) => call.arguments)), /CANARY/);
   const turns = state.pendingTurns();
-  assert.deepEqual(turns.map(({ topicId }) => state.topic(topicId)?.topicKey), ["thread:10", "thread:20", "default", "thread:10"]);
+  assert.deepEqual(turns.map(({ topicId }) => state.topic(topicId)?.topicKey), ["thread:10", "thread:20", "default", "thread:10", "thread:10"]);
+  assert.deepEqual(calls[0].allowed_updates, ["message", "edited_message"]);
+  const editInput = state.turnInputs(turns[4].id)[0];
+  assert.equal(editInput.source.text, "FIXTURE_EDIT");
+  assert.equal(editInput.editedFrom, turns[0].id);
+  assert.equal(editInput.editDate, date + 2);
+  assert.equal(state.accept(parsedEdit), undefined);
   assert.equal(state.turnInputs(turns[0].id)[0].updateId, a.update_id);
   assert.equal(state.turnInputs(turns[0].id)[0].isTopicMessage, true);
+  assert.deepEqual(state.turnInputs(turns[1].id)[0].forwarded, forwarded);
   assert.deepEqual(state.turnInputs(turns[1].id)[0].replyTo,
     { chatId: user, threadId: 20, messageId: 29, senderId: botId, isBot: true });
   assert.deepEqual(state.turnInputs(turns[3].id)[0].replyTo,
@@ -309,4 +319,181 @@ test("topic startup refuses a legacy inbox and transport rejects invalid destina
   const telegram = telegramClient("42:synthetic");
   await assert.rejects(telegram.replyToTopic({ chatId: user, threadId: 0 }, "синтетика", signal()), /Invalid Telegram destination/);
   assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test("batch cap, topic control, and a replacement grant bound durable membership", (t) => {
+  const { open, advance, grants } = setup(t, { quietMs: 4_000, capMs: 15_000 });
+  const state = open();
+  const ids = [accept(state, fixture(30, 10))];
+  for (const id of [31, 32, 33, 34]) {
+    advance(3_000);
+    ids.push(accept(state, fixture(id, 10)));
+  }
+  advance(2_999);
+  assert.equal(state.lockNextBatch(state.topic), undefined);
+  advance(1);
+  const capped = state.lockNextBatch(state.topic)!;
+  assert.deepEqual(state.turnInputs(capped.id).map(({ source }) => source.id), ids);
+  finish(state, capped.id, "cap-thread");
+
+  const before = accept(state, fixture(40, 20));
+  const boundary = privateTopicUpdate(fixture(41, undefined, { text: "/start" }));
+  assert.ok(boundary?.kind === "message");
+  assert.equal(state.control(boundary), true);
+  assert.equal(state.control(boundary), false);
+  const after = accept(state, fixture(42, 20));
+  const controlBatch = state.lockNextBatch(state.topic)!;
+  assert.equal(controlBatch.id, before);
+  assert.deepEqual(state.turnInputs(controlBatch.id).map(({ source }) => source.id), [before]);
+  const previous = grants.get(user)!;
+  grants.set(user, { ...previous, id: "replacement-grant" });
+  const replacement = accept(state, fixture(43, 20))!;
+  advance(4_000);
+  assert.equal(state.lockNextBatch(state.topic)?.id, replacement);
+  assert.deepEqual(state.turnInputs(replacement).map(({ source }) => source.id), [replacement]);
+  assert.deepEqual(state.turnInputs(after!), []);
+});
+
+test("invites use getMe, allow a single concurrent claimant, and retain only the digest", async (t) => {
+  const { open, path } = setup(t);
+  const state = open();
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.match(url, /\/getMe$/);
+    return Response.json({ ok: true, result: { id: botId, is_bot: true, username: "disposable_hinki_bot" } });
+  });
+  const identity = await telegramClient("42:synthetic").getMe(signal());
+  assert.equal(identity.id, botId);
+  const invite = state.enrollment.create(identity.username);
+  const link = new URL(invite.link);
+  assert.equal(link.pathname, "/disposable_hinki_bot");
+  const token = link.searchParams.get("start")!;
+  assert.equal(token.length, 38);
+  const sync = new Int32Array(new SharedArrayBuffer(4));
+  const moduleUrl = new URL("../src/topic-state.ts", import.meta.url).href;
+  const workers = [other, other + 1].map((account) => new Worker(`
+    import { parentPort, workerData } from "node:worker_threads";
+    import { openTopicState } from ${JSON.stringify(moduleUrl)};
+    const { account, botId, path, sync, token, date } = workerData;
+    const state = openTopicState(path, { botId, grantFor: () => undefined, now: () => (date + 100) * 1000 });
+    Atomics.add(sync, 0, 1);
+    Atomics.notify(sync, 0);
+    while (Atomics.load(sync, 0) < 2) Atomics.wait(sync, 0, 1, 5000);
+    const response = state.enrollment.command({
+      authorId: account, chatId: account, messageId: 1, updateId: account, date,
+    }, "/start " + token);
+    parentPort.postMessage(Boolean(response?.prompt));
+    state.close();
+  `, { eval: true, workerData: { account, botId, path, sync, token, date } }));
+  t.after(() => Promise.all(workers.map((worker) => worker.terminate())));
+  const results = await Promise.all(workers.map(async (worker) => (await once(worker, "message"))[0]));
+  assert.equal(results.filter(Boolean).length, 1);
+  const [enrolled] = state.enrollment.list();
+  assert.equal(enrolled.status, "enrolled");
+  assert.equal(enrolled.role, "expert");
+  assert.equal(enrolled.authorId, results[0] ? other : other + 1);
+  assert.equal(enrolled.consents, 0);
+  assert.equal(JSON.stringify(enrolled).includes(token), false);
+  const reader = new DatabaseSync(path, { readOnly: true });
+  t.after(() => reader.close());
+  const stored = reader.prepare("SELECT * FROM topic_invites").get();
+  assert.equal(String(stored?.digest).length, 64);
+  assert.equal(JSON.stringify(stored).includes(token), false);
+  assert.equal(state.enrollment.revokeAccess(invite.id), true);
+  assert.equal(state.enrollment.revokeAccess(invite.id), false);
+  const replacement = state.enrollment.create(identity.username);
+  const replacementToken = new URL(replacement.link).searchParams.get("start")!;
+  const result = state.enrollment.command({
+    authorId: other, chatId: other, date, messageId: 5, updateId: 5,
+  }, "/start " + replacementToken);
+  assert.ok(result?.prompt);
+  assert.equal(state.enrollment.list()[1].status, "enrolled");
+});
+
+test("pending enrollment and separate versioned consents stay outside the archive and queue", async (t) => {
+  const { open, path, advance } = setup(t);
+  const state = open();
+  const expired = state.enrollment.create("disposable_hinki_bot");
+  advance(48 * 60 * 60_000);
+  const revoked = state.enrollment.create("disposable_hinki_bot");
+  assert.equal(state.enrollment.revoke(revoked.id), true);
+  const invite = state.enrollment.create("disposable_hinki_bot");
+  const start = (link: string) => "/start " + new URL(link).searchParams.get("start");
+  const pending = (id: number, text: string, lane = 10) => fixture(id, lane, {
+    chat: { id: other, type: "private" }, from: { id: other, is_bot: false }, text,
+  });
+  const stop = new AbortController();
+  const notices: { chatId: number; text: string }[] = [];
+  const batches = [
+    [pending(9, "DO_NOT_ARCHIVE"), pending(10, start(expired.link)), pending(11, start(revoked.link)),
+      pending(12, "/start malformed")],
+    [pending(20, start(invite.link)), pending(20, start(invite.link)),
+      fixture(21, 10, { text: invite.link }), pending(22, "STILL_PENDING")],
+    [pending(23, "/consent_cloud_v1"), pending(26, "/consent_sources_v1")],
+    [pending(31, "/consent_cloud_v1"), pending(33, "NEVER_SEND_TO_CODEX"), pending(34, "/start"),
+      pending(35, "/consent_sources_v1"), pending(36, "/start")],
+    Array.from({ length: 7 }, (_, index) => pending(40 + index, "/start malformed")),
+  ];
+  await pollTopicIntake({
+    async getUpdates() {
+      const batch = batches.shift();
+      advance(60_000);
+      if (!batch) stop.abort();
+      return batch ?? [];
+    },
+    async replyToTopic(route, text) {
+      assert.equal(route.threadId, 10);
+      notices.push({ chatId: route.chatId, text });
+      return [15, 16, 17, 24, 25, 27, 30, 32, 37, 38][notices.length - 1] ?? 100 + notices.length;
+    },
+  }, state, AbortSignal.any([stop.signal, signal()]));
+  assert.equal(new Set(notices.slice(0, 3).map(({ text }) => text)).size, 1);
+  assert.equal(notices.every(({ chatId, text }) => chatId === other && !text.includes("?start=")), true);
+  assert.ok(notices.some(({ text }) => text.includes("/consent_sources_v1")));
+  assert.ok(notices.some(({ text }) => text.includes("/consent_cloud_v1")));
+  assert.ok(notices.some(({ text }) => text.includes("Согласия сохранены")));
+  assert.equal(notices.length, 11 + 5);
+  assert.equal(state.access(other, other), undefined);
+  assert.equal(state.pendingTurns().length, 0);
+  const reader = new DatabaseSync(path, { readOnly: true });
+  t.after(() => reader.close());
+  assert.equal(reader.prepare("SELECT count(*) AS n FROM submissions").get()?.n, 0);
+  const evidence = reader.prepare("SELECT command, messageId, promptMessageId FROM topic_consents ORDER BY rowid").all();
+  assert.deepEqual(evidence.map((row) => [row.command, row.messageId, row.promptMessageId]), [
+    ["/consent_sources_v1", 26, 24], ["/consent_cloud_v1", 31, 30],
+  ]);
+  assert.deepEqual(state.enrollment.list().map(({ status, consents }) => [status, consents]),
+    [["expired", 0], ["revoked", 0], ["enrolled", 2]]);
+});
+
+test("expert processing requires both consents, owner activation and post-activation input, and observes live revocation", (t) => {
+  const { open, path } = setup(t);
+  const owner = open();
+  let now = (date + 200) * 1000 + 500;
+  const state = openTopicState(path, { botId, grantFor: () => undefined, expertProcessing: true, now: () => now });
+  t.after(() => state.close());
+  const invite = state.enrollment.create("disposable_hinki_bot");
+  const token = new URL(invite.link).searchParams.get("start");
+  const command = (messageId: number, text: string) => state.enrollment.command({
+    authorId: other, chatId: other, date, messageId, updateId: messageId,
+  }, text);
+  const first = command(1, "/start " + token);
+  assert.ok(first?.prompt);
+  assert.equal(owner.enrollment.activate(invite.id), false);
+  state.enrollment.notePrompt(other, other, 10, first.prompt, 2);
+  const next = command(3, "/consent_sources_v1");
+  assert.ok(next?.prompt);
+  state.enrollment.notePrompt(other, other, 10, next.prompt, 4);
+  assert.equal(owner.enrollment.activate(invite.id), false);
+  command(5, "/consent_cloud_v1");
+  assert.equal(state.access(other, other), undefined);
+  assert.equal(state.enrollment.activate(invite.id), true);
+  assert.equal(state.enrollment.activate(invite.id), false);
+  const cutoff = Math.floor(now / 1000);
+  assert.equal(state.access(other, other, cutoff), undefined);
+  assert.equal(state.access(other, other + 1), undefined);
+  assert.equal(owner.access(other, other), undefined);
+  now += 1000;
+  assert.equal(state.access(other, other, cutoff + 1), invite.id);
+  assert.equal(owner.enrollment.revokeAccess(invite.id), true);
+  assert.equal(state.access(other, other, cutoff + 1), undefined);
 });

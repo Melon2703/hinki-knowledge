@@ -27,6 +27,7 @@ const stop = z.strictObject({
   optional: z.boolean().optional(),
   timing: label.optional(),
   logistics: label.optional(),
+  status: z.literal("retired").optional(),
 }).refine((stop) => stop.kind === "place"
   ? (stop.placeId === undefined) !== (stop.unresolvedPlace === undefined)
   : stop.placeId === undefined && stop.unresolvedPlace === undefined,
@@ -121,7 +122,12 @@ export function validateKnowledge(workspace: RuntimeWorkspace, before?: Knowledg
     }
   }
   for (const [id, previous] of before?.records ?? []) {
-    if (records.get(id)?.metadata.kind !== previous.metadata.kind) throw Error("Existing record identity was removed or changed");
+    const current = records.get(id)?.metadata;
+    if (current?.kind !== previous.metadata.kind) throw Error("Existing record identity was removed or changed");
+    if (current.kind === "route" && previous.metadata.kind === "route") {
+      const ids = new Set(current.stops.map((stop) => stop.id));
+      if (previous.metadata.stops.some((stop) => !ids.has(stop.id))) throw Error("Existing route stop identity was removed");
+    }
   }
   if (protectedWorkspaceDigest(workspace) !== protectedDigest) throw Error("Protected workspace changed during validation");
   return { records, files, protectedDigest };

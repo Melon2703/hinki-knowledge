@@ -167,5 +167,6 @@ export function knowledgeGit(workspace: RuntimeWorkspace) {
     }
   }
 
-  return { head, commitDetails, writeTree, verify, commit, restore };
+  return { head, commitDetails, writeTree, verify, commit, restore,
+    checkHistory: () => git(["fsck", "--full", "--strict", "--no-dangling"]) };
 }

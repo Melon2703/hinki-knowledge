@@ -64,7 +64,7 @@ export function decodeUtf8(bytes: Buffer) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
-function canonicalRoot(path: string, create: boolean) {
+export function canonicalRoot(path: string, create: boolean) {
   if (!isAbsolute(path)) throw Error("Runtime root must be absolute");
   const normalized = resolve(path);
   const root = join(realpathSync(dirname(normalized)), basename(normalized));

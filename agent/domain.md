@@ -36,6 +36,8 @@ words. Begin each file with a JSON object between two lines containing only
   and `sources` (a list of version IDs). A place stop also needs exactly one of
   `placeId` (an existing place UUID) or `unresolvedPlace` (the candidate name
   or ambiguity). Optional fields are `optional`, `timing` and `logistics`.
+  Keep stop IDs in corrections. Mark a withdrawn stop with `status: "retired"`
+  and explain the change in the body.
   Use Markdown for route concept, author, alternatives, conditions and intent.
   Do not invent durations or optionality.
 - Keep unresolved questions in the relevant document. Add conditions, rationale

@@ -11,6 +11,9 @@ import { privateTopicUpdate } from "../src/telegram.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { topicPromptVersion, withTopicWorker } from "../src/topic-worker.ts";
 
+import { usageDelta, usageKeys } from "../src/turn-usage.ts";
+export { usageDelta };
+
 const turns = [
   [10, "В Тихом саду лучше утром, пока нет очереди. После дождя глиняная тропа скользкая."],
   [20, "Для своего маршрута «Утро в саду» я бы включила Тихий сад первой остановкой, а потом поехала на автобусе к смотровой."],
@@ -20,27 +23,8 @@ const turns = [
   [30, "Мой маршрут «Суббота в долине»: к 8:30 на рынок за хлебом, затем в 9:10 на маршрутке до старого моста, пешком через мост к мельнице, оттуда на короткую тропу к водопаду (только если сухо), потом обед в деревне, после обеда мастерская керамики, если открыта, и в 17:00 обратный автобус от школы. У мельницы два поворота, не помню, какой ведёт к тропе. Через мост я бы прошла и без водопада."],
 ] as const;
 
-const usageKeys = [
-  "input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens",
-] as const;
-
 function hasUsage(usage: Usage) {
   return usageKeys.some((key) => usage[key] > 0);
-}
-
-export function usageDelta(current: Usage, sameThreadPrevious?: Usage) {
-  const delta = { ...current };
-  for (const key of usageKeys) {
-    delta[key] -= sameThreadPrevious?.[key] ?? 0;
-    assert(Number.isSafeInteger(delta[key]) && delta[key] >= 0, "Unusable cumulative Codex usage");
-  }
-  assert(delta.cached_input_tokens <= delta.input_tokens && delta.reasoning_output_tokens <= delta.output_tokens,
-    "Unusable Codex usage breakdown");
-  return {
-    ...delta,
-    noncachedInput: delta.input_tokens - delta.cached_input_tokens,
-    inputPlusOutput: delta.input_tokens + delta.output_tokens,
-  };
 }
 
 async function main() {
@@ -68,7 +52,7 @@ async function main() {
   const runtimeKey = ["codex-sdk-0.177.4", model, modelReasoningEffort, contextArg, topicPromptVersion].join(":");
   const path = join(workspace.host, "stage14-benchmark.sqlite");
   const state = openTopicState(path, {
-    botId, grantFor: (id) => id === authorId ? { id: grantId, from: date * 1000, classification: "authorized-test" } : undefined,
+    botId, batching: { quietMs: 0, capMs: 0 }, grantFor: (id) => id === authorId ? { id: grantId, from: date * 1000, classification: "authorized-test" } : undefined,
   });
   const db = new DatabaseSync(path, { readOnly: true });
   try {

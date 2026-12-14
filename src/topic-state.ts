@@ -1,16 +1,23 @@
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createSubmissionsTable, getSubmission, inboxTransaction, saveSubmission } from "./inbox.ts";
-import { isTelegramId, TelegramError } from "./telegram.ts";
+import { initializeEnrollment, topicControl, topicEnrollment } from "./topic-enrollment.ts";
+import { isTelegramId, TelegramError, telegramTextDigest } from "./telegram.ts";
 import type { privateTopicUpdate, telegramClient } from "./telegram.ts";
+import { usageDelta } from "./turn-usage.ts";
 
 type TopicUpdate = NonNullable<ReturnType<typeof privateTopicUpdate>>;
-type AcceptedUpdate = Extract<TopicUpdate, { kind: "message" | "service" }>;
+type AcceptedUpdate = Extract<TopicUpdate, { kind: "message" | "service" | "edit" }>;
 type TestGrant = { classification: "authorized-test"; id: string; from: number };
 type Topic = { id: number; botId: number; chatId: number; authorId: number; grantId: string;
   topicKey: string; threadId: number | null; label: string | null };
 type Turn = { id: string; topicId: number; finalRevision: string | null; sessionId: string | null };
+const maxBatchSize = 16;
+
+type ReadyTurn = { id: string; topicId: number; feedback: string | null; readyAt: number; orderId: number };
+type PendingSource = { id: string; topicId: number; queuedAt: number; segment: number;
+  batchSegment: number; locked: number; status: string | null; nextAt: number | null; feedback: string | null; orderId: number };
 type Session = { threadId: string; runtimeKey: string; lastTurnId: string };
 type Delivery = {
   turnId: string; position: number; topicId: number; textJson: string; attempts: number;
@@ -29,7 +36,9 @@ function initialize(db: DatabaseSync) {
   inboxTransaction(db, () => {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
     if (tables.some(({ name }) => name === "topic_schema")) {
-      if (db.prepare("SELECT version FROM topic_schema").get()?.version === 1) return;
+      const version = db.prepare("SELECT version FROM topic_schema").get()?.version;
+      if (version === 2) return;
+      if (version === 1) { migrateConversation(db); return; }
       throw new Error("Unsupported topic database version.");
     }
     if (tables.length) throw new Error("Topic state requires a dedicated database.");
@@ -73,7 +82,48 @@ function initialize(db: DatabaseSync) {
       ) STRICT;
       CREATE INDEX topic_outbox_order ON topic_outbox(topicId, state);
     `);
+    migrateConversation(db);
   });
+}
+
+function migrateConversation(db: DatabaseSync) {
+  db.exec(`
+    ALTER TABLE topics ADD COLUMN batchSegment INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE topic_turns ADD COLUMN segment INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE topic_turns ADD COLUMN queuedAt INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE topic_turns ADD COLUMN locked INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE topic_turns ADD COLUMN delayNotified INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX topic_turns_pending ON topic_turns(topicId) WHERE finalRevision IS NULL;
+    ALTER TABLE topic_updates RENAME TO topic_updates_v1;
+    ALTER TABLE topic_turn_inputs RENAME TO topic_turn_inputs_v1;
+    CREATE TABLE topic_updates (
+      botId INTEGER NOT NULL, chatId INTEGER NOT NULL, updateId INTEGER NOT NULL, date INTEGER NOT NULL,
+      topicId INTEGER NOT NULL REFERENCES topics(id), messageId INTEGER NOT NULL,
+      isTopicMessage INTEGER, replyJson TEXT, serviceJson TEXT, sourceId TEXT UNIQUE REFERENCES submissions(id),
+      editDate INTEGER, editedFrom TEXT REFERENCES submissions(id), forwardJson TEXT, textDigest TEXT,
+      PRIMARY KEY (botId, updateId, date)
+    ) STRICT;
+    CREATE UNIQUE INDEX topic_message_original ON topic_updates(botId, chatId, messageId) WHERE editDate IS NULL;
+    CREATE INDEX topic_source_versions ON topic_updates(topicId, messageId, editDate);
+    INSERT INTO topic_updates (botId, chatId, updateId, date, topicId, messageId, isTopicMessage, replyJson, serviceJson, sourceId)
+      SELECT botId, chatId, updateId, date, topicId, messageId, isTopicMessage, replyJson, serviceJson, sourceId FROM topic_updates_v1;
+    CREATE TABLE topic_turn_inputs (
+      turnId TEXT NOT NULL REFERENCES topic_turns(id), position INTEGER NOT NULL,
+      sourceId TEXT NOT NULL UNIQUE REFERENCES topic_updates(sourceId),
+      PRIMARY KEY (turnId, position)
+    ) STRICT;
+    INSERT INTO topic_turn_inputs SELECT * FROM topic_turn_inputs_v1;
+    DROP TABLE topic_turn_inputs_v1;
+    DROP TABLE topic_updates_v1;
+    CREATE TABLE topic_controls (
+      botId INTEGER NOT NULL, updateId INTEGER NOT NULL, date INTEGER NOT NULL,
+      PRIMARY KEY (botId, updateId, date)
+    ) STRICT;
+    DROP TABLE topic_schema;
+    CREATE TABLE topic_schema (version INTEGER PRIMARY KEY CHECK (version = 2)) STRICT;
+    INSERT INTO topic_schema VALUES (2);
+  `);
+  initializeEnrollment(db);
 }
 
 function initializeExecution(db: DatabaseSync) {
@@ -90,22 +140,39 @@ function initializeExecution(db: DatabaseSync) {
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS topic_one_active
       ON topic_execution ((1)) WHERE status IN ('running','prepared');
+    CREATE TABLE IF NOT EXISTS topic_activation (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      inviteId TEXT NOT NULL UNIQUE REFERENCES topic_invites(id), approvedAt INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS topic_attempt_metrics (
+      turnId TEXT NOT NULL REFERENCES topic_turns(id), startedAt INTEGER NOT NULL,
+      attempt INTEGER NOT NULL, batchSize INTEGER NOT NULL, queueMs INTEGER NOT NULL,
+      elapsedMs INTEGER, outcome TEXT NOT NULL, usageSnapshot TEXT, usageDelta TEXT
+    ) STRICT;
   `);
 }
 
-/** Host-only state for a disposable synthetic environment. A changed grant must receive a new ID. */
+/** Host-only state. A workspace binds a single processing grant. */
 export function openTopicState(path: string, options: {
   botId: number;
   grantFor: (authorId: number) => TestGrant | undefined;
   now?: () => number;
+  batching?: { quietMs: number; capMs: number };
+  expertProcessing?: boolean;
 }) {
   const { botId, grantFor, now = Date.now } = options;
+  const { quietMs, capMs } = options.batching ?? { quietMs: 4_000, capMs: 15_000 };
+  if (!Number.isSafeInteger(quietMs) || !Number.isSafeInteger(capMs) || quietMs < 0 || capMs < quietMs) {
+    throw new Error("Invalid topic batching intervals.");
+  }
   if (!isTelegramId(botId)) throw new Error("Invalid Telegram bot ID.");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   try {
     closeSync(openSync(path, "wx", 0o600));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Unsafe topic database file.");
   }
   const db = new DatabaseSync(path);
   try {
@@ -117,12 +184,15 @@ export function openTopicState(path: string, options: {
     throw error;
   }
 
+  const enrollment = topicEnrollment(db, botId, now);
+
   function access(authorId: number, chatId: number, date?: number) {
     if (!isTelegramId(authorId) || authorId !== chatId) return;
-    const grant = grantFor(authorId);
-    if (grant?.classification !== "authorized-test" || !grant.id
+    const grant = options.expertProcessing ? enrollment.activeGrant(authorId) : grantFor(authorId);
+    if (!grant?.id
       || !Number.isSafeInteger(grant.from) || grant.from <= 0 || grant.from > now()
-      || (date !== undefined && date < Math.floor(grant.from / 1000))) return;
+      || (date !== undefined && (grant.classification === "expert"
+        ? date <= Math.floor(grant.from / 1000) : date < Math.floor(grant.from / 1000)))) return;
     return grant.id;
   }
 
@@ -134,53 +204,83 @@ export function openTopicState(path: string, options: {
     if (row && access(row.authorId, row.chatId) === row.grantId) return row;
   }
 
+  function control(event: AcceptedUpdate) {
+    return inboxTransaction(db, () => {
+      const grantId = access(event.authorId, event.chatId, event.date);
+      if (!grantId || db.prepare("INSERT OR IGNORE INTO topic_controls VALUES (?, ?, ?)")
+        .run(botId, event.updateId, event.date).changes !== 1) return false;
+      db.prepare(`
+        UPDATE topics SET batchSegment = batchSegment + 1
+        WHERE botId = ? AND chatId = ? AND authorId = ? AND grantId = ?
+      `).run(botId, event.chatId, event.authorId, grantId);
+      return true;
+    });
+  }
+
+  function accept(event: Exclude<AcceptedUpdate, { kind: "edit" }>): string | undefined;
+  function accept(event: AcceptedUpdate): string | false | undefined;
   function accept(event: AcceptedUpdate) {
-    const { chatId, authorId, date, messageId, updateId, isTopicMessage, route } = event;
-    const text = event.text;
-    if (event.kind === "message" && (typeof text !== "string" || !text.trim()
-      || text.length > 4096 || /^\/start(?:\s|$)/.test(text))) return;
+    const { chatId, authorId, date, messageId, updateId, isTopicMessage, route, text, forwarded } = event;
+    const editDate = event.kind === "edit" ? event.editDate : null;
+    if (event.kind !== "service" && (typeof text !== "string" || !text.trim()
+      || text.length > 4096 || topicControl(text))) return;
     return inboxTransaction(db, () => {
       const grantId = access(authorId, chatId, date);
       if (!grantId) return;
-      // Update IDs can restart after inactivity. Redelivery retains the original message date.
+      // Update IDs can restart after inactivity. Redelivery retains the event timestamp.
       if (db.prepare(`
         SELECT 1 FROM topic_updates WHERE botId = ? AND (
-          (updateId = ? AND date = ?) OR (chatId = ? AND messageId = ?)
-        )
-      `).get(botId, updateId, date, chatId, messageId)) return;
+          (updateId = ? AND date = ?) OR (? IS NULL AND chatId = ? AND messageId = ? AND editDate IS NULL)
+        ) UNION ALL SELECT 1 FROM topic_controls WHERE botId = ? AND updateId = ? AND date = ?
+      `).get(botId, updateId, editDate ?? date, editDate, chatId, messageId, botId, updateId, date)) return;
       const threadId = route.threadId;
       const topicKey = threadId === null ? "default" : `thread:${threadId}`;
-      const sourceId = event.kind === "message" ? `tg-${botId}-${chatId}-${messageId}` : null;
+      const originalId = `tg-${botId}-${chatId}-${messageId}`;
+      const sourceId = event.kind === "service" ? null
+        : editDate === null ? originalId : `${originalId}-edit-${editDate}-${updateId}`;
+      const serviceJson = event.kind === "service" ? JSON.stringify(event.service) : null;
+      const forwardJson = forwarded ? JSON.stringify(forwarded) : null;
+      if ([text, serviceJson, forwardJson].some((part) => typeof part === "string" && enrollment.containsToken(part))) return;
       if (sourceId && db.prepare("SELECT 1 FROM submissions WHERE id = ?").get(sourceId)) return;
       const topicArgs = [botId, chatId, authorId, grantId, topicKey] as const;
-      db.prepare(`
+      if (!editDate) db.prepare(`
         INSERT INTO topics (botId, chatId, authorId, grantId, topicKey, threadId) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (botId, chatId, authorId, grantId, topicKey) DO NOTHING
       `).run(...topicArgs, threadId);
-      const { id: topicId } = db.prepare(`
-        SELECT id FROM topics WHERE botId = ? AND chatId = ? AND authorId = ? AND grantId = ? AND topicKey = ?
-      `).get(...topicArgs) as { id: number };
+      const destination = db.prepare(`
+        SELECT id, batchSegment FROM topics WHERE botId = ? AND chatId = ? AND authorId = ? AND grantId = ? AND topicKey = ?
+      `).get(...topicArgs);
+      if (!destination) return editDate ? false : undefined;
+      const topicId = Number(destination.id);
+      const segment = Number(destination.batchSegment) + Number(editDate !== null);
+      if (editDate && !db.prepare(`
+        SELECT 1 FROM topic_updates WHERE topicId = ? AND sourceId = ? AND date = ? AND editDate IS NULL
+      `).get(topicId, originalId, date)) return false;
+      const receivedAt = now();
       if (sourceId && typeof text === "string") {
         saveSubmission(db, {
           id: sourceId, botId, chatId, authorId, messageId, text,
-          sentAt: new Date(date * 1000).toISOString(), receivedAt: new Date(now()).toISOString(),
+          sentAt: new Date((editDate ?? date) * 1000).toISOString(), receivedAt: new Date(receivedAt).toISOString(),
         });
       }
       db.prepare(`
         INSERT INTO topic_updates
-          (botId, chatId, updateId, date, topicId, messageId, isTopicMessage, replyJson, serviceJson, sourceId)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(botId, chatId, updateId, date, topicId, messageId,
+          (botId, chatId, updateId, date, topicId, messageId, isTopicMessage, replyJson, serviceJson, sourceId,
+           editDate, editedFrom, forwardJson, textDigest)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(botId, chatId, updateId, editDate ?? date, topicId, messageId,
         isTopicMessage === undefined ? null : Number(isTopicMessage),
-        event.replyTo ? JSON.stringify(event.replyTo) : null,
-        event.kind === "service" ? JSON.stringify(event.service) : null, sourceId);
+        event.replyTo ? JSON.stringify(event.replyTo) : null, serviceJson, sourceId,
+        editDate, editDate === null ? null : originalId, forwardJson, editDate ? telegramTextDigest(text) ?? null : null);
       if (event.kind === "service" && event.service.name !== undefined) {
         db.prepare(`
           UPDATE topics SET label = ?, labelMessageId = ? WHERE id = ? AND labelMessageId < ?
         `).run(event.service.name, messageId, topicId, messageId);
       }
       if (!sourceId) return;
-      db.prepare("INSERT INTO topic_turns (id, topicId) VALUES (?, ?)").run(sourceId, topicId);
+      if (editDate) db.prepare("UPDATE topics SET batchSegment = ? WHERE id = ?").run(segment + 1, topicId);
+      db.prepare("INSERT INTO topic_turns (id, topicId, queuedAt, segment, locked) VALUES (?, ?, ?, ?, ?)")
+        .run(sourceId, topicId, receivedAt, segment, Number(Boolean(editDate) || quietMs === 0));
       db.prepare("INSERT INTO topic_turn_inputs (turnId, position, sourceId) VALUES (?, 0, ?)").run(sourceId, sourceId);
       return sourceId;
     });
@@ -197,12 +297,14 @@ export function openTopicState(path: string, options: {
     const turn = db.prepare("SELECT topicId FROM topic_turns WHERE id = ?").get(turnId);
     if (!turn || !topic(Number(turn.topicId))) return [];
     const rows = db.prepare(`
-      SELECT u.sourceId, u.updateId, u.isTopicMessage, u.replyJson
+      SELECT u.sourceId, u.updateId, u.isTopicMessage, u.replyJson, u.editDate, u.editedFrom, u.forwardJson
       FROM topic_turn_inputs i JOIN topic_updates u USING (sourceId)
       WHERE i.turnId = ? ORDER BY i.position
-    `).all(turnId) as { sourceId: string; updateId: number; isTopicMessage: number | null; replyJson: string | null }[];
-    return rows.map(({ sourceId, updateId, isTopicMessage, replyJson }) => ({
-      source: getSubmission(db, sourceId)!, updateId,
+    `).all(turnId) as { sourceId: string; updateId: number; isTopicMessage: number | null; replyJson: string | null;
+      editDate: number | null; editedFrom: string | null; forwardJson: string | null }[];
+    return rows.map(({ sourceId, updateId, isTopicMessage, replyJson, editDate, editedFrom, forwardJson }) => ({
+      source: getSubmission(db, sourceId)!, updateId, editDate, editedFrom,
+      forwarded: forwardJson === null ? undefined : JSON.parse(forwardJson) as AcceptedUpdate["forwarded"],
       isTopicMessage: isTopicMessage === null ? undefined : Boolean(isTopicMessage),
       replyTo: replyJson === null ? undefined : JSON.parse(replyJson) as AcceptedUpdate["replyTo"],
     }));
@@ -226,7 +328,7 @@ export function openTopicState(path: string, options: {
         db.prepare("INSERT INTO topic_writer VALUES (1, ?, ?)").run(key, initialRevision);
         return initialRevision;
       }
-      if (persisted.binding !== key) throw new Error("Workspace belongs to a different synthetic scope.");
+      if (persisted.binding !== key) throw new Error("Workspace belongs to a different scope or runtime configuration.");
       return String(persisted.revision);
     });
   }
@@ -238,23 +340,66 @@ export function openTopicState(path: string, options: {
     `).get() as ActiveTurn | undefined;
   }
 
-  function readyTurns() {
-    return db.prepare(`
-      SELECT t.id, t.topicId, e.feedback FROM topic_turns t LEFT JOIN topic_execution e ON t.id = e.turnId
-      WHERE t.finalRevision IS NULL AND (e.status IS NULL OR (e.status = 'retry' AND e.nextAt <= ?))
-        AND NOT EXISTS (
-          SELECT 1 FROM topic_turns older
-          WHERE older.topicId = t.topicId AND older.rowid < t.rowid AND older.finalRevision IS NULL
-        )
+  function readyBatches() {
+    const pending = db.prepare(`
+      SELECT t.id, t.topicId, t.queuedAt, t.segment, t.locked, t.rowid AS orderId,
+        p.batchSegment, e.status, e.nextAt, e.feedback
+      FROM topic_turns t JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON t.id = e.turnId
+      WHERE p.botId = ? AND t.finalRevision IS NULL
         AND NOT EXISTS (SELECT 1 FROM topic_outbox o WHERE o.topicId = t.topicId AND o.state != 'sent')
       ORDER BY t.rowid
-    `).all(now()) as { id: string; topicId: number; feedback: string | null }[];
+    `).all(botId) as PendingSource[];
+    const byTopic = new Map<number, PendingSource[]>();
+    for (const row of pending) {
+      const rows = byTopic.get(row.topicId) ?? [];
+      rows.push(row);
+      byTopic.set(row.topicId, rows);
+    }
+    const ready: (ReadyTurn & { members: string[] })[] = [];
+    const time = now();
+    for (const rows of byTopic.values()) {
+      const first = rows[0];
+      const members = [first.id];
+      let readyAt = first.nextAt ?? first.queuedAt;
+      if (!first.locked) {
+        const deadline = first.queuedAt + capMs;
+        readyAt = Math.min(deadline, first.queuedAt + quietMs);
+        for (const row of rows.slice(1, maxBatchSize)) {
+          if (row.segment !== first.segment || row.locked || row.queuedAt >= readyAt) break;
+          members.push(row.id);
+          readyAt = Math.min(deadline, row.queuedAt + quietMs);
+        }
+        if (members.length === maxBatchSize) readyAt = rows[maxBatchSize - 1].queuedAt;
+        else if (first.segment !== first.batchSegment) readyAt = Math.min(readyAt, rows[members.length]?.queuedAt ?? time);
+      }
+      // Failed, running and prepared turns at the head block only their own topic.
+      if (first.status !== null && first.status !== "retry") continue;
+      if (readyAt <= time) ready.push({ ...first, readyAt, members });
+    }
+    return ready.sort((a, b) => a.readyAt - b.readyAt || a.orderId - b.orderId);
+  }
+
+  function lockNextBatch(allowTopic: (id: number) => unknown) {
+    return inboxTransaction(db, () => {
+      const ready = readyBatches().find(({ topicId }) => topic(topicId) && allowTopic(topicId));
+      if (!ready) return;
+      // Persist exact membership before projecting context. A restart resumes this same batch.
+      const move = db.prepare("UPDATE topic_turn_inputs SET turnId = ?, position = ? WHERE turnId = ?");
+      const remove = db.prepare("DELETE FROM topic_turns WHERE id = ?");
+      ready.members.slice(1).forEach((id, index) => {
+        move.run(ready.id, index + 1, id);
+        remove.run(id);
+      });
+      db.prepare("UPDATE topic_turns SET locked = 1 WHERE id = ?").run(ready.id);
+      return ready;
+    });
   }
 
   function claimTurn(turnId: string, base: string, runtimeKey: string, contextDigest: string, gitDigest: string) {
     return inboxTransaction(db, () => {
-      const ready = readyTurns().find(({ id }) => id === turnId);
+      const ready = readyBatches().find(({ id, members }) => id === turnId && members.length === 1);
       if (!ready || !topic(ready.topicId)) throw new Error("Turn is unavailable to claim.");
+      db.prepare("UPDATE topic_turns SET locked = 1 WHERE id = ?").run(turnId);
       const expectedThread = session(ready.topicId, runtimeKey)?.threadId ?? null;
       db.prepare(`
         INSERT INTO topic_execution
@@ -264,7 +409,13 @@ export function openTopicState(path: string, options: {
           base = excluded.base, runtimeKey = excluded.runtimeKey, expectedThread = excluded.expectedThread,
           contextDigest = excluded.contextDigest, gitDigest = excluded.gitDigest, candidate = NULL
       `).run(turnId, base, runtimeKey, expectedThread, contextDigest, gitDigest);
-      return activeTurn()!;
+      const turn = activeTurn()!;
+      db.prepare(`
+        INSERT INTO topic_attempt_metrics (turnId, startedAt, attempt, batchSize, queueMs, outcome)
+        SELECT ?, ?, ?, count(*), max(0, ? - (SELECT queuedAt FROM topic_turns WHERE id = ?)),
+          'running' FROM topic_turn_inputs WHERE turnId = ?
+      `).run(turnId, now(), turn.attempt, now(), turnId, turnId);
+      return turn;
     });
   }
 
@@ -282,6 +433,26 @@ export function openTopicState(path: string, options: {
     }
   }
 
+  function recordUsage(turn: ActiveTurn, threadId: string, usage: PreparedReply["usage"]) {
+    const previous = turn.expectedThread && db.prepare(`
+      SELECT e.preparedJson FROM native_sessions s JOIN topic_execution e ON e.turnId = s.lastTurnId
+      WHERE s.threadId = ? AND e.status = 'completed'
+    `).get(turn.expectedThread);
+    const baseline = previous ? (JSON.parse(String(previous.preparedJson)) as PreparedReply).usage : undefined;
+    let delta;
+    try {
+      checkThread(turn.topicId, turn.runtimeKey, threadId, turn.expectedThread);
+      if (!turn.expectedThread || baseline) delta = usageDelta(usage, baseline);
+    } catch {
+      // Preserve the raw snapshot when the provider counter cannot be differenced.
+    }
+    db.prepare(`
+      UPDATE topic_attempt_metrics SET elapsedMs = max(0, ? - startedAt),
+        usageSnapshot = ?, usageDelta = ?
+      WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)
+    `).run(now(), JSON.stringify(usage), delta ? JSON.stringify(delta) : null, turn.turnId);
+  }
+
   function prepareTurn(turnId: string, result: PreparedReply) {
     return inboxTransaction(db, () => {
       const turn = activeTurn();
@@ -289,13 +460,15 @@ export function openTopicState(path: string, options: {
         throw new Error("Turn is unavailable to prepare.");
       }
       checkThread(turn.topicId, turn.runtimeKey, result.threadId, turn.expectedThread);
+      db.prepare(`UPDATE topic_attempt_metrics SET outcome = 'prepared'
+        WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)`).run(turnId);
       db.prepare("UPDATE topic_execution SET status = 'prepared', preparedJson = ?, candidate = ? WHERE turnId = ?")
         .run(JSON.stringify(result), result.threadId, turnId);
     });
   }
 
   function failTurn(turn: ActiveTurn, feedback: string, retry: boolean) {
-    inboxTransaction(db, () => {
+    return inboxTransaction(db, () => {
       if (activeTurn()?.turnId !== turn.turnId) throw new Error("Active turn changed during recovery.");
       db.prepare("UPDATE topics SET currentSession = NULL WHERE id = ? AND currentSession = ?")
         .run(turn.topicId, turn.expectedThread);
@@ -303,6 +476,11 @@ export function openTopicState(path: string, options: {
       db.prepare(`
         UPDATE topic_execution SET status = ?, feedback = ?, preparedJson = NULL, nextAt = ? WHERE turnId = ?
       `).run(status, feedback, now() + 5_000 * 2 ** (turn.attempt - 1), turn.turnId);
+      db.prepare(`
+        UPDATE topic_attempt_metrics SET outcome = ?, elapsedMs = coalesce(elapsedMs, max(0, ? - startedAt))
+        WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)
+      `).run(status, now(), turn.turnId);
+      return status === "failed";
     });
   }
 
@@ -313,6 +491,16 @@ export function openTopicState(path: string, options: {
       return db.prepare(`
         UPDATE topic_execution SET status = 'retry', attempt = 0, nextAt = 0 WHERE turnId = ? AND status = 'failed'
       `).run(turnId).changes === 1;
+    });
+  }
+
+  function retryDelivery(turnId: string, allowTopic: (id: number) => unknown = topic) {
+    return inboxTransaction(db, () => {
+      const row = db.prepare(`SELECT topicId, position, state FROM topic_outbox
+        WHERE turnId = ? AND state != 'sent' ORDER BY position LIMIT 1`).get(turnId);
+      if (!row || row.state !== "failed" || !topic(Number(row.topicId)) || !allowTopic(Number(row.topicId))) return false;
+      return db.prepare(`UPDATE topic_outbox SET state = 'pending', nextAt = 0, attempts = 0
+        WHERE turnId = ? AND position = ?`).run(turnId, row.position!).changes === 1;
     });
   }
 
@@ -333,20 +521,36 @@ export function openTopicState(path: string, options: {
     }));
   }
 
+  function editContext(topicId: number, sourceId: string, originalId: string) {
+    if (!topic(topicId)) return;
+    const previous = db.prepare(`
+      SELECT u.sourceId, i.turnId FROM topic_updates u LEFT JOIN topic_turn_inputs i USING (sourceId)
+      WHERE u.topicId = ? AND (u.sourceId = ? OR u.editedFrom = ?)
+        AND u.rowid < (SELECT rowid FROM topic_updates WHERE sourceId = ?)
+      ORDER BY u.rowid DESC LIMIT 1
+    `).get(topicId, originalId, originalId, sourceId);
+    if (typeof previous?.sourceId !== "string") return;
+    const source = getSubmission(db, previous.sourceId)!;
+    return { id: source.id, text: source.text, turnId: previous.turnId, originalId };
+  }
+
   function linkedReply(topicId: number, reply?: AcceptedUpdate["replyTo"]) {
     const route = topic(topicId);
     if (!route || !reply || reply.chatId !== route.chatId || reply.threadId !== route.threadId) return;
     if (reply.isBot && reply.senderId === botId) {
-      const row = db.prepare("SELECT textJson FROM topic_outbox WHERE topicId = ? AND messageId = ? AND state = 'sent'")
+      const row = db.prepare("SELECT textJson, turnId, position FROM topic_outbox WHERE topicId = ? AND messageId = ? AND state = 'sent'")
         .get(topicId, reply.messageId);
-      if (row) return { text: JSON.parse(String(row.textJson)) as string, delivered: true };
+      if (row) return { text: JSON.parse(String(row.textJson)) as string, delivered: true, turnId: String(row.turnId), chunk: Number(row.position) };
     }
     if (!reply.isBot && reply.senderId === route.authorId) {
-      const row = db.prepare("SELECT sourceId FROM topic_updates WHERE topicId = ? AND messageId = ?")
-        .get(topicId, reply.messageId);
+      const row = db.prepare(`
+        SELECT u.sourceId, i.turnId FROM topic_updates u LEFT JOIN topic_turn_inputs i USING (sourceId)
+        WHERE u.topicId = ? AND u.messageId = ? AND u.editDate IS ? AND u.textDigest IS ?
+        ORDER BY u.rowid DESC LIMIT 1
+      `).get(topicId, reply.messageId, reply.editDate ?? null, reply.textDigest ?? null);
       if (typeof row?.sourceId === "string") {
         const original = getSubmission(db, row.sourceId)!;
-        return { id: original.id, text: original.text };
+        return { id: original.id, text: original.text, turnId: typeof row.turnId === "string" ? row.turnId : undefined };
       }
     }
   }
@@ -396,6 +600,8 @@ export function openTopicState(path: string, options: {
       if (writer) {
         db.prepare("UPDATE topic_execution SET status = 'completed' WHERE turnId = ?").run(turnId);
         db.prepare("UPDATE topic_writer SET revision = ? WHERE singleton = 1").run(revision);
+        db.prepare(`UPDATE topic_attempt_metrics SET outcome = 'completed'
+          WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)`).run(turnId);
       }
     });
   }
@@ -405,7 +611,7 @@ export function openTopicState(path: string, options: {
   }
 
   async function deliverNext(telegram: Pick<ReturnType<typeof telegramClient>, "replyToTopic">, signal: AbortSignal,
-    allowTopic: (id: number) => unknown = topic) {
+    allowTopic: (id: number) => unknown = topic, safeReply: (text: string) => boolean = () => true) {
     signal.throwIfAborted();
     const entry = inboxTransaction(db, () => {
       const ready = db.prepare(`
@@ -431,9 +637,13 @@ export function openTopicState(path: string, options: {
       return false;
     }
     const { chatId, threadId } = destination;
+    const body: unknown = JSON.parse(entry.textJson);
+    if (typeof body !== "string" || !body.trim() || body.length > 4096 || !safeReply(body)) {
+      throw new Error("Unsafe saved reply. Delivery is held for inspection.");
+    }
     let messageId: number;
     try {
-      messageId = await telegram.replyToTopic({ chatId, threadId }, JSON.parse(entry.textJson) as string, signal);
+      messageId = await telegram.replyToTopic({ chatId, threadId }, body, signal);
       if (!isTelegramId(messageId)) throw new Error("Invalid Telegram delivery reference.");
     } catch (error) {
       const errorCode = error instanceof TelegramError ? error.code : null;
@@ -453,7 +663,17 @@ export function openTopicState(path: string, options: {
     return true;
   }
 
-  return { access, accept, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
-    bindWriter, activeTurn, readyTurns, claimTurn, noteCandidate, checkThread, prepareTurn, failTurn, retryTurn,
-    transcript, linkedReply, close: () => db.close() };
+  return { access, accept, control, enrollment, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
+    bindWriter, activeTurn, lockNextBatch, claimTurn, noteCandidate, recordUsage, checkThread, prepareTurn, failTurn, retryTurn, retryDelivery,
+    transcript, linkedReply, editContext,
+    verifyIntegrity() {
+      if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok"
+        || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("Topic SQLite integrity check failed.");
+    },
+    takeDelayNotice(turnId: string) {
+      const turn = activeTurn();
+      if (turn?.turnId !== turnId || turn.status !== "running" || !topic(turn.topicId)) return false;
+      return db.prepare("UPDATE topic_turns SET delayNotified = 1 WHERE id = ? AND delayNotified = 0").run(turnId).changes === 1;
+    },
+    close: () => db.close() };
 }

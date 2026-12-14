@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -45,10 +47,16 @@ function replyReference(message: unknown) {
     || !isTelegramId(message.chat.id) || !isTelegramId(message.from.id)
     || typeof message.from.is_bot !== "boolean") return;
   const threadId = threadOf(message);
+  const version = isTelegramId(message.edit_date) ? message.edit_date : undefined;
   return {
     chatId: message.chat.id, threadId, messageId: message.message_id,
+    ...(version === undefined ? {} : { editDate: version, textDigest: telegramTextDigest(message.text) }),
     senderId: message.from.id, isBot: message.from.is_bot,
   };
+}
+
+export function telegramTextDigest(text: unknown) {
+  if (typeof text === "string") return createHash("sha256").update(JSON.stringify(text)).digest("hex");
 }
 
 function topicService(message: Record<string, unknown>) {
@@ -74,10 +82,12 @@ export function privateTopicUpdate(update: unknown) {
   if (threadId === undefined || (threadId === null && service && service.kind.startsWith("forum_"))) {
     return { kind: "malformed-topic" as const, ...base };
   }
+  const forwarded = isRecord(message.forward_origin) ? message.forward_origin : undefined;
   const routed = {
     ...base, route: { chatId: base.chatId, threadId },
     isTopicMessage: typeof message.is_topic_message === "boolean" ? message.is_topic_message : undefined,
     replyTo: replyReference(message.reply_to_message),
+    forwarded,
   };
   if (edited) {
     const editDate = message.edit_date;
@@ -106,7 +116,7 @@ export type ReplyOptions = { forceReply?: boolean };
 
 export function telegramClient(token: string) {
   async function call(
-    method: "getUpdates" | "sendMessage" | "sendChatAction",
+    method: "getUpdates" | "sendMessage" | "sendChatAction" | "getMe" | "getWebhookInfo",
     body: Record<string, unknown>,
     timeout: number,
     signal: AbortSignal,
@@ -148,12 +158,26 @@ export function telegramClient(token: string) {
   }
 
   return {
-    async getUpdates(offset: number | undefined, timeout: number, signal: AbortSignal) {
+    async getUpdates(offset: number | undefined, timeout: number, signal: AbortSignal, topics = false) {
       const result = await call("getUpdates", {
-        offset, timeout, allowed_updates: ["message"],
+        offset, timeout, allowed_updates: topics ? ["message", "edited_message"] : ["message"],
       }, (timeout + 10) * 1000, signal);
       if (!Array.isArray(result)) throw new Error("Invalid Telegram update batch.");
       return result as unknown[];
+    },
+    async getMe(signal: AbortSignal) {
+      const result = await call("getMe", {}, 10_000, signal);
+      if (!isRecord(result) || !isTelegramId(result.id) || result.is_bot !== true
+        || typeof result.username !== "string" || !/^[A-Za-z0-9_]{5,32}$/.test(result.username)) {
+        throw new Error("Telegram bot identity is invalid.");
+      }
+      return { id: result.id, username: result.username, privateTopics: result.has_topics_enabled === true,
+        userTopics: result.allows_users_to_create_topics === true };
+    },
+    async webhookConfigured(signal: AbortSignal) {
+      const result = await call("getWebhookInfo", {}, 10_000, signal);
+      if (!isRecord(result) || typeof result.url !== "string") throw new Error("Invalid Telegram webhook status.");
+      return result.url !== "";
     },
     async reply(chatId: number, text: string, signal: AbortSignal, options?: ReplyOptions) {
       const result = await send({ chatId, threadId: null }, text, signal, options);
@@ -167,7 +191,7 @@ export function telegramClient(token: string) {
       return result.message_id;
     },
     async typeInTopic(route: TopicRoute, signal: AbortSignal) {
-      const result = await call("sendChatAction", { ...routeParameters(route), action: "typing" }, 10_000, signal);
+      const result = await call("sendChatAction", { ...routeParameters(route), action: "typing" }, 3_000, signal);
       if (result !== true) throw new Error("Telegram did not confirm the chat action.");
     },
   };

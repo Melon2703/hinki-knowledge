@@ -1,14 +1,15 @@
-# Hinki Knowledge — Codex Migration & Implementation Plan
+# Hinki Knowledge — Implementation Plan v2.6 (Lean Delivery)
 
-**Version:** 2.4 · 2026-12-14  
+**Version:** 2.6 · 2026-12-14
 **Audience:** executing engineering agent (Codex)  
-**Status:** v2.4 supersedes v2.3. Preserves the architecture and completed work, adds Stage 1.4 (Token Efficiency & Runtime Optimization) as the immediate next assignment, and makes resource efficiency the highest optimization priority subject to semantic, privacy and integrity gates. Clarifies that the founder is not a participant in contributor dialogue.  
+**Status:** Supersedes v2.5. Phase 0 and Stages 1.1–1.4 are recorded complete at `2467ca4`. Three engineering assignments remain before a single owner-led manual acceptance and separately authorized expert pilot: 2.1, 2.2, 2.4. Stage 2.3 is absorbed into acceptance/pilot; Stage 3.2 is a readiness gate, not an engineering assignment; Stage 3.1 moves after initial acquisition. Preserve proven architecture and safety boundaries. Avoid speculative implementation and repeated live-model evaluations.
+
 **Target repository:** `Melon2703/hinki-knowledge`  
 **Reference repository:** `Melon2703/hinki` (read-only during this assignment).
 
 ## 1. Objective and decisions
 
-**Execution entry point:** Section 14 is the stage-by-stage roadmap. For a new checkout start with Phase 0; for an existing checkout reconcile the status ledger and actual evidence. The Stage 1.3 live demonstration is reported complete at development commit `740312bd2659c5a015c107cfdafa0277b784846f`; execute Stage 1.4 next after checking that evidence. Do not replay completed stages solely because the plan version changed. Execute only one assigned phase/stage per chat and update `IMPLEMENTATION_STATUS.md` before stopping. Read the assigned specification sections, not the entire document on every turn.
+**Execution entry point:** Section 14 is authoritative. At [checkpoint `2467ca4`](https://github.com/Melon2703/hinki-knowledge/commit/2467ca40640b6f266fd70062a425e797a9f025d4), the next assignment is **Stage 2.1**. Reconcile the local checkout and status; do not replay completed assignments on a plan-version change. Use one fresh development chat per remaining engineering assignment, targeted reads and a compact English `IMPLEMENTATION_STATUS.md`. Manual acceptance and the expert pilot are owner activities, not automatic Codex development assignments. Real processing requires separate activation, consent and release gates.
 
 Build the simplest useful autonomous Knowledge Engineer for Hinki, a Georgia travel product. Olya, an experienced travel content creator, should be able to discuss her experience naturally in Telegram. Codex should independently acquire, organize, deepen, correct and maintain her expertise, with minimal contributor effort and without a founder acting as a routine intermediary.
 
@@ -18,40 +19,42 @@ The intended experience is analogous to using Codex with a prepared local projec
 
 | Area | Decision |
 | --- | --- |
-| Agent runtime | Official `@openai/codex-sdk`; native Codex reasoning, tools, threads and compaction. |
+| Agent runtime | Official `@openai/codex-sdk`; native Codex reasoning, tools, threads and compaction. Default GPT-6 Luna Medium with inline context; startup configuration, not model routing. |
 | Authentication | Owner's existing ChatGPT subscription and official local Codex login; no paid API integration in this iteration. |
 | Conversation interface | Telegram forum topics in **private bot chats** (Private Topics), not one continuous unsegmented chat. |
 | Contributor onboarding | Owner-generated single-use Telegram deep link; automatic numeric ID enrollment, default-deny access and separate consent/rights activation. No manual ID collection from Olya. |
 | Session mapping | One current native Codex thread per Telegram topic; many saved threads, one writer/executing knowledge turn globally at first. |
 | Knowledge storage | Canonical Markdown knowledge files with selective structured data, versioned with local Git. |
-| Application storage | SQLite for immutable sources, conversations, permissions, sessions, jobs, review bindings, delivery and recovery. |
-| Product integration | Codex prepares a versioned catalog package from committed knowledge. A trusted importer validates and applies approved changes to Hinki PostgreSQL later. |
-| Acquisition | One autonomous Knowledge Engineer with a focused expert-elicitation skill. No mandatory claim-by-claim confirmation. |
+| Application storage | SQLite for immutable source records, conversations, permissions, sessions, jobs, delivery and recovery; large originals in a private immutable file store indexed by SQLite from Stage 2.4. |
+| Product integration | After useful real knowledge exists, Codex prepares a versioned catalog package from a committed snapshot. A trusted importer validates and applies separately approved changes to Hinki PostgreSQL later. Not a pilot prerequisite. |
+| Acquisition | One autonomous Knowledge Engineer with a focused expert-elicitation skill. No mandatory claim-by-claim confirmation. Text, voice/audio, supported documents, links and bounded research before the pilot. Add photos if the verified native path is straightforward; otherwise disclose the limitation and obtain explicit owner scope approval. Video deferred. |
 | OpenClaw | Do not adopt now. Reuse the existing Telegram infrastructure and native SDK; reconsider only for a demonstrated requirement. |
 | Implementation freedom | Existing code is not sacred. Refactor or replace substantially when simpler, but preserve genuine data, provenance and authority history. |
 
-**Priority #1 for optimization: token and runtime efficiency.** Minimize resource use per useful, correct knowledge outcome and per ordinary conversation turn, subject to non-negotiable semantic fidelity, useful expert decision knowledge, contributor experience, agent autonomy, reliability, privacy and integrity. Do not trade away these invariants for lower token counts. Stage 1.4 is a prerequisite for Stage 2.1; subsequent stages must preserve its measured efficiency gains and re-evaluate regressions. No speculative agent framework, custom model routing, multi-agent system, graph database, vector database, topic classifier, separate summary model or new UI.
+**Priority #1 for optimization: operational cost and runtime efficiency per useful, correct knowledge outcome and ordinary turn.** Count model-specific rate-equivalent cost, cached/noncached input, output, retries, tool steps, wall time and contributor effort; raw token reduction is not the sole objective. Preserve semantic fidelity, autonomy, useful decision knowledge, contributor experience, reliability, privacy and integrity. Stage 1.4 selected Luna Medium inline on measured synthetic evidence. Track actual operational usage and regressions. No new model comparisons, quota-intensive matched workloads or artificial efficiency target unless an observed problem justifies them. Reuse the Stage 1.4 baseline. No speculative agent framework, custom model routing, multi-agent system, graph database, vector database, topic classifier, separate summary model or new UI.
 
-**Scope of execution:** implement and verify the local workflow in `hinki-knowledge`. Keep the main Hinki repository and live database untouched. Build a useful end-to-end synthetic demonstration and a compatible offline catalog package/validator; do not deploy, contact Olya, activate real expert processing, publish, or push without the relevant owner authorization. The existing local-only policy must be revised explicitly for the agreed Codex path; real expert cloud processing remains separately consent-gated. Local execution of Codex is not local model inference.
+**Contributor interaction:** Olya can speak, type, send existing materials and links, and create topics naturally. The Knowledge Engineer should acquire her distinctive experience and decision criteria, not interview her for ordinary objective facts that can be reliably researched. The founder sends the initial invitation and provides separate activation authorization; the bot handles onboarding and consent directly. No ongoing founder participation in ordinary dialogue, capture, correction or routine enrichment.
 
-## 2. Inspect the baseline before changing it
+**Scope of execution:** implement and verify the local workflow in `hinki-knowledge`. Keep the main Hinki repository and live database untouched. Finish a usable local acquisition service and hand it to the owner for one manual acceptance. Do not build a catalog exporter before the pilot, deploy externally, contact Olya, activate real expert processing, publish, or push without the relevant owner authorization. The existing local-only policy must be revised explicitly for the agreed Codex path; real expert cloud processing remains separately consent-gated. Local execution of Codex is not local model inference.
 
-Read local `AGENTS.md`, `README.md`, current branch, `git status`, and actual code/data layout. Refresh the remote references if necessary; do not overwrite unrelated work. The following tree revisions were observed in the preceding reviews:
+## 2. Current baseline and scope of remaining work
 
-- [hinki-knowledge](https://github.com/Melon2703/hinki-knowledge/tree/eac4c72c7f9facfcbc7afc605e761ede3d357478) — `eac4c72c7f9facfcbc7afc605e761ede3d357478`.
-- [hinki](https://github.com/Melon2703/hinki/tree/591c7dbe068c54877df500274d3ef66395adb62a) — `591c7dbe068c54877df500274d3ef66395adb62a`.
+Reference: [hinki-knowledge `2467ca40640b6f266fd70062a425e797a9f025d4`](https://github.com/Melon2703/hinki-knowledge/tree/2467ca40640b6f266fd70062a425e797a9f025d4). This is the observed remote checkpoint, not a claim about the owner's current uncommitted work. `IMPLEMENTATION_STATUS.md` and `docs/stage14-luna-evaluation.md` record reported evidence. At each assignment inspect only relevant current files, `git status`, tests and changed interfaces; reuse working code.
 
-Inspect `src/main.ts`, `telegram.ts`, `bot.ts`, `inbox.ts`, `acquisition.ts`, `proposal.ts`, `knowledge.ts`, `projection.ts`, existing CLI modules, `tests/`, `eval/`, `package.json`, `.env.example` and ignore rules. Run the repository's actual check command before modifying code. The Node/TypeScript/pnpm stack is a sensible default; do not introduce another platform for its own sake.
+| Already implemented / reported verified | Consequence for remaining work |
+| --- | --- |
+| Official SDK/CLI 0.177.4, isolated login, native start/resume, scoped filesystem permission probes | Retain; recheck changed permission surfaces and final production-scope isolation, not the entire original preflight. |
+| `src/telegram.ts`, `topic-bot.ts`, `topic-state.ts`: private-topic routing, durable originals, SQLite state, exact delivery routes, fake transport coverage | Extend authorization, batching, edits and attachments; no new transport or session manager. |
+| `src/topic-worker.ts`, `knowledge-git.ts`, `knowledge-workspace.ts`, `runtime-workspace.ts`: serial execution, prepared response before Git commit, rollback, recovery, validated files and outbox | Preserve protocol; only fix demonstrated gaps and extend safety checks for new capabilities. |
+| Live five-turn A/B Sol Telegram run and subsequent Sol inline smoke | Do not repeat these as separate stage gates; final owner acceptance covers actual Luna and changed UX. |
+| Stage 1.4 Luna Medium inline six-turn synthetic native evaluation: 0.0745 estimated credits per useful outcome vs Sol 1.3483 (94.5% lower), similar elapsed time; Luna Low costlier on five core turns | Keep the default. No need to re-run Sol/Luna comparison. Costs are estimates, not subscription debits; small sample does not establish general quality equivalence. |
+| 50 passing tests reported, compact instructions and acquisition skill, recognizable local-path rejection before commit | Keep meaningful regressions, add only new or missing critical coverage. Local-path check is not a general sensitive-data detector. |
 
-Current observed implementation:
+Remaining implementation gaps at the reference checkpoint: the new path is an authorized synthetic demo (`eval/stage13-demo.ts`), not the real service; `pnpm bot` is legacy Ollama. `withTopicWorker` and access state are synthetic-scoped. Real enrollment, explicit consent, batch scheduling, operational edits/typing/failure UX, one active service with genuine scope isolation, coordinated backups/restore, and media/research support are not established for pilot use. The final Luna configuration has not been exercised over actual Telegram. Fix these gaps without rebuilding the tested core.
 
-- `proposal.ts` uses a one-shot local-model contract (`Provider`) with constrained actions, claim counts, route stops and short fields. `acquisition.ts` combines retrieval, entity matching, extraction, mandatory review, correction regexes, persistence and response templates. Its schema couples revisions to reviews and only advances the current confirmed version on approval.
-- `bot.ts` accepts private text messages, saves an original or invokes acquisition intake, and runs long polling. `telegram.ts` currently requests only `message` updates, parses a limited reply reference and sends ordinary private replies without topic routing. Do not assume topics work until the transport is updated and verified.
-- The existing SQLite intake, scoped access grants, durable jobs, outbox, retry, poller lock, backups, source linkage and regression tests are valuable. Reuse them where simpler than replacement. Check existing overload paths: a rejected intake must not be silently acknowledged as saved.
-- `projection.ts` is a synthetic, draft-only candidate preview, not an importer. It deliberately excludes private evidence and reports blockers.
-- Earlier Qwen3 4B evaluation produced 22/22 structurally valid/source-linked outputs but materially weaker semantic results (including route and correction failures). Do not mistake regex proxy metrics for fidelity or assume that Codex will solve them without evaluation.
+Legacy data must be inventoried locally and preserved; earlier inventory suggested mostly test data but is not proof that all current or off-path data is disposable. Do not build a migration pipeline until genuine records needing migration are identified. See Section 11.1.
 
-Read the product's actual contract: [knowledge requirements](https://github.com/Melon2703/hinki/blob/591c7dbe068c54877df500274d3ef66395adb62a/docs/product/knowledge.md), [content/data contract](https://github.com/Melon2703/hinki/blob/591c7dbe068c54877df500274d3ef66395adb62a/docs/technical/content-data.md), [roadmap](https://github.com/Melon2703/hinki/blob/591c7dbe068c54877df500274d3ef66395adb62a/docs/product/roadmap.md), [deferred knowledge](https://github.com/Melon2703/hinki/blob/591c7dbe068c54877df500274d3ef66395adb62a/docs/deferred/phase-2/knowledge.md), both catalog SQL migrations, and the current catalog/quiz adapters. Phase 1 serves reviewed content without AI. This separate acquisition system does not authorize implementation of the deferred AI product.
+Main Hinki stays read-only. Its Phase 1 is reviewed non-AI serving; catalog preparation is deferred until the pilot produces useful knowledge. Historical product reference: [`591c7dbe068c54877df500274d3ef66395adb62a`](https://github.com/Melon2703/hinki/tree/591c7dbe068c54877df500274d3ef66395adb62a). Refresh actual schema and runtime adapters only when preparing the first product package, or when a material acquisition-format decision needs them. Section 10 retains the downstream contract.
 
 ## 3. Target architecture and ownership
 
@@ -61,7 +64,8 @@ Olya in Telegram private bot chat
               \                  |                  /
                durable topic-aware intake / outbox
                                   |
-                    SQLite operational state
+             SQLite operational state + private originals
+             local transcription / document extraction (2.4)
                                   |
                     one serial knowledge worker
                                   |
@@ -71,10 +75,11 @@ Olya in Telegram private bot chat
                     shared knowledge workspace
               instructions + skills + native file tools
                     read-only source access
+              scoped research / source retrieval (2.4)
                                   |
                 canonical knowledge files + Git
                                   |
-             separate catalog preparation invocation
+             separate catalog preparation invocation (after pilot)
                                   |
                   versioned JSON export / dry run
                                   |
@@ -87,7 +92,7 @@ Three stores have different authorities; never keep two live canonical copies of
 
 | Store | Source of truth for | Not responsible for |
 | --- | --- | --- |
-| SQLite | Source originals, inbound/outbound messages, topic/thread mapping, turn lifecycle, access scope, review evidence, retries and delivery | Canonical semantic knowledge records |
+| SQLite + private immutable source storage | Source originals and indexed media blobs, derived renditions, external evidence snapshots, inbound/outbound messages, topic/thread mapping, turn lifecycle, access scope, retained authority evidence, retries and delivery | Canonical semantic knowledge records |
 | Knowledge files + local Git | Acquired expertise and its committed versions | Bot queue, publication authorization, original Telegram archive |
 | Hinki PostgreSQL | Approved product entities and serving state | Raw sources, full expert interviews, unreviewed acquisition |
 
@@ -111,11 +116,9 @@ Olya uses one private bot account and creates separate topics freely, as with ne
 - Deleting a topic is not a request to erase acquired knowledge or retained originals. Honor explicit deletion/revocation via documented operator workflow. Topic deletion events may not be exposed reliably; do not depend on them. Preserve inaccessible topics locally as inactive if observed. Never reroute their replies to another topic.
 - No 24-hour reset, per-day thread rotation, or arbitrary turns-per-thread limit. Native compaction is the default; replacement is for explicit reset, loss/failure, incompatible configuration or security-scope change.
 
-### 4.2 Preflight on a disposable test bot (before building around assumptions)
+### 4.2 Previously verified Telegram preflight
 
-Telegram Bot API 9.3 introduced forum topic support in private bot chats; current Bot API and Bot Features document topic-scoped send/typing and topic creation. In the BotFather Mini App, enable Threaded Mode, leave “Disallow users to create new threads” off, and disable Allow Groups for the private-only deployment. Reuse the existing bot and token; use the current interface and verify effective settings; verify `getMe.has_topics_enabled` and `allows_users_to_create_topics` where available. A sidebar is optional client presentation, not a required dependency. Do not automatically change settings on the live bot.
-
-Test the actual intended mobile and desktop client where available: user creates topics A/B without developer help, sends messages and receives correct topic replies, renames and reopens, replies to an older message, and returns after restart. Record raw sanitized update shapes for the general/default topic, explicit topics and service messages. Verify whether thread IDs are omitted or present in the default lane; do not assume it is topic 1. Test topic deletion/inaccessible replies; do not assume `closeForumTopic` (documented for supergroups) works in private chats. Verify that the intended client/account can create topics without an unexpected entitlement restriction. If capability fails, report the blocker; do not silently ship a single continuous chat. A private group with topics is an owner-approved fallback, not part of this release.
+Phase 0 and Stage 1.3 already verified private-topic creation, routing, rename and restart on synthetic accounts. The BotFather Threaded Mode configuration must permit users to create topics; disable groups for the private-only service. At the final acceptance, check the intended bot identity and actual settings with supported Bot API fields, a clean/understood pending update queue, no competing poller or webhook, and the owner's real client. Do not change the live bot settings without authorization. No separate repeated desktop/iOS test matrix. Default-lane UI and visible typing remain unverified; exercise them only if exposed by the intended client. Do not silently collapse topics or assume a default numeric ID. If private topics cannot be used, report the blocker rather than switching UX without approval.
 
 ### 4.3 Routing contract
 
@@ -127,7 +130,7 @@ Keep `getUpdates` long polling. Preserve `update_id`, `message_id`, `message_thr
 
 Use a distinct internal default key for messages without a real topic ID; round-trip the actual observed send routing (omit `message_thread_id` if required), rather than converting absence to a guessed numeric topic. If a topic-marked message lacks a usable route, quarantine/report it instead of silently merging into general. Names are never keys. Authenticate the sender and scope before storing or forwarding. Do not accept groups, other bots or unauthorized accounts in the initial release.
 
-Update `telegram.ts`/`bot.ts` so **every** topic-scoped operation uses the originating route: `sendMessage`, `sendChatAction`, optional review buttons/callbacks, delay/failure notices and every response chunk. Validate returned message IDs and routing information when available. A missing/deleted target, 400 error or uncertain delivery must not cause fallback to the general topic. Service events are metadata, not expert claims. `/start` is a concise Russian explanation of creating topics and talking naturally; optional `/new` or `/reset` only if the native UI or operator recovery actually needs it. Reset affects the current topic only, not knowledge or other threads. No command is required to start a new logical conversation.
+Update `telegram.ts`/`bot.ts` so **every** topic-scoped operation uses the originating route: `sendMessage`, `sendChatAction`, delay/failure notices and every response chunk. Validate returned message IDs and routing information when available. A missing/deleted target, 400 error or uncertain delivery must not cause fallback to the general topic. Service events are metadata, not expert claims. `/start` is a concise Russian explanation of creating topics and talking naturally; optional `/new` or `/reset` only if the native UI or operator recovery actually needs it. Reset affects the current topic only, not knowledge or other threads. No command is required to start a new logical conversation.
 
 ### 4.3a Invitation-based onboarding (required)
 
@@ -144,20 +147,20 @@ Olya must not have to find her Telegram ID, use an ID-discovery bot, or configur
 
 Immediately save each authorized accepted original and enqueue work durably, before advancing the polling offset. Original messages remain separate regardless of batching. Use unique update/message-version keys and a transaction for intake + enqueue; retry safely on redelivery. Do not drop acknowledged input at queue limits; either retain a pending record or make explicit that it was not accepted. Keep Telegram update retention in mind (up to 24 hours in the Bot API): local sleep/offline time can lose messages never received by the bot, so no always-on SLA.
 
-Initial tunable batching defaults: wait four seconds after the last message in a topic, with a hard maximum of 15 seconds from the first pending message; use per-topic durable arrival timestamps, not a timer that is the only record of pending work. These numbers are starting hypotheses, not proven UX thresholds. Batch only adjacent eligible messages within the same topic and grant, in order, without crossing a review/control boundary or reordering later edits. Store exact membership of a claimed batch. Do not concatenate away source IDs or reply references. Once a batch starts, it is immutable.
+Initial tunable batching defaults: wait four seconds after the last message in a topic, with a hard maximum of 15 seconds from the first pending message; use per-topic durable arrival timestamps, not a timer that is the only record of pending work. These numbers are starting hypotheses, not proven UX thresholds. Batch only adjacent eligible messages within the same topic and grant, in order, without crossing an enrollment/consent/control boundary or reordering later edits. Store exact membership of a claimed batch. Do not concatenate away source IDs or reply references. Once a batch starts, it is immutable.
 
 One worker across the shared KB; topic sessions are logically independent but not parallel writers. New messages arriving while Codex runs are immediately persisted and scheduled for the next eligible turn. Do not interrupt a running agent just to add another message. Choose eligible batches fairly (oldest ready first is sufficient), preserve within-topic order, do not let a failing topic starve all others. If a prior reply is pending delivery, do not assume Olya saw it. Prefer delivery first within that topic; on blocked/ambiguous delivery, explicitly handle missing conversational context and hold only the affected topic when needed. Other topics may continue. No distributed queues or mid-turn steering.
 
 ### 4.5 Reply/edit/attachment behavior
 
-- Natural short answers and corrections go to Codex. Remove the old special-prefix/forced-reply conversational workflow. Only formal confirmation actions are handled deterministically.
-- For a Telegram reply, resolve the exact original or delivered bot message in SQLite, including linked turn/review and source version. Pass relevant content to the active thread in the topic where the incoming message occurred. An old reference is context, not a reason to resurrect stale state or grant approval. Do not expose another contributor's messages.
+- Natural short answers and corrections go to Codex. Remove the old special-prefix/forced-reply conversational workflow. Enrollment, consent, access and other privileged actions are handled deterministically by the host; no formal knowledge-review workflow is needed before the pilot.
+- For a Telegram reply, resolve the exact original or delivered bot message in SQLite, including linked turn and source version. Pass relevant content to the active thread in the topic where the incoming message occurred. An old reference is context, not a reason to resurrect stale state or grant approval. Do not expose another contributor's messages.
 - Support `edited_message` for authorized text if the live API test succeeds: append a new immutable source version with edit metadata, link it to the old one, enqueue correction/reassessment after any prior batch. Edits are not silent overwrites of historical evidence. Duplicate edit updates are idempotent. If earlier approval relies on changed evidence, flag it for reassessment. Do not infer deletion from absent messages.
-- Store links as source text; do not fetch arbitrary URLs or assume the linked contents were read. Preserve available forwarding attribution if supported; distinguish reported material from firsthand expertise. Text is the release scope. Respond honestly to unsupported attachments, keep approved metadata where useful, and document future media/voice support rather than building a transcription pipeline now.
+- Until Stage 2.4, preserve links as exact source text and respond honestly to unsupported attachments. Stage 2.4 adds scoped link retrieval, voice/audio, documents, photos and external research under Section 6.3. Do not assume a linked page was read or that forwarded/authored material is firsthand experience. Keep forwarding attribution when available. Preserve the exact original and the relationship between message, caption, attachment, derived content and source version. Video remains out of scope. Do not silently drop material or send a successful acquisition claim before the relevant content has been processed and durable state finalized.
 
 ### 4.6 Response experience
 
-Natural Russian, concise, no automatic receipt or review for every message. Use topic-scoped `sendChatAction(typing)` during active processing (refresh while running within Telegram's documented lifetime); stop promptly on completion/failure/cancel. After a noticeable delay (e.g. 30 seconds, configurable), at most one useful status message if necessary. Do not flood queued topics with status updates. No streaming of raw tool logs, partial uncommitted success claims or hidden reasoning. Send the final response **after** durable successful persistence. Safely split long plain-text replies within `sendMessage` limits, respecting Unicode, order, and exact review bindings. Save final response and chunk order; retry via outbox, never via another agent run solely because delivery failed. Telegram outbound delivery is at least-once under ambiguous network failure, not exactly-once; document possible duplicate visible replies while preventing duplicate knowledge commits.
+Natural Russian, concise, no automatic receipt or review for every message. Use topic-scoped `sendChatAction(typing)` during active processing (refresh while running within Telegram's documented lifetime); stop promptly on completion/failure/cancel. After a noticeable delay (e.g. 30 seconds, configurable), at most one useful status message if necessary. Do not flood queued topics with status updates. No streaming of raw tool logs, partial uncommitted success claims or hidden reasoning. Send the final response **after** durable successful persistence. Safely split long plain-text replies within `sendMessage` limits, respecting Unicode and order. Save final response and chunk order; retry via outbox, never via another agent run solely because delivery failed. Telegram outbound delivery is at least-once under ambiguous network failure, not exactly-once; document possible duplicate visible replies while preventing duplicate knowledge commits.
 
 ## 5. Codex runtime and native session lifecycle
 
@@ -198,13 +201,13 @@ Use the native streaming API internally if useful to capture thread-start, termi
 
 Persist topic-to-thread mapping and history of replacements in SQLite. Do not rely on Codex local session storage as the authoritative transcript. Native thread files live in the runtime's isolated Codex home; preserve them according to local retention, but system must recover without them. Do not edit proprietary session files or implement custom history compression. Default compaction configuration initially; measure before tuning. A resumed thread might remember stale knowledge from another topic's intervening update: provide current committed Git revision in turn metadata and instruct Codex to read the latest relevant files before changes. No whole-KB injection or second model call to decide which thread to use.
 
-Each turn input contains ordered messages (stable source IDs + actual text), reply/edit references, relevant host-owned review state, topic label if available, and current KB revision. Prefer concise serialized data or a stable read-only current-turn file, not shell interpolation. For a new/recovered thread, include a small exact **same-topic** transcript tail and relevant pending question/review and linked reply, including whether previous bot text was delivered. Offer on-demand older source access by ID. Start with a bounded tail (e.g. last 6–10 messages subject to size), preserving complete relevant originals through file lookup; tune from tests. Do not transfer full prior sessions or unrelated topics. The durable knowledge files, not the thread, are the cross-topic memory.
+Each turn input contains ordered messages (stable source IDs + actual text), reply/edit references, relevant host-owned authorization context, topic label if available, and current KB revision. Prefer concise serialized data or a stable read-only current-turn file, not shell interpolation. For a new/recovered thread, include a small exact **same-topic** transcript tail and relevant pending question and linked reply, including whether previous bot text was delivered. Offer on-demand older source access by ID. Start with a bounded tail (e.g. last 6–10 messages subject to size), preserving complete relevant originals through file lookup; tune from tests. Do not transfer full prior sessions or unrelated topics. The durable knowledge files, not the thread, are the cross-topic memory.
 
 ### Authentication and local deployment
 
-Use the official `codex login` for the intended runtime identity and verify `codex login status`, SDK effective auth, and a synthetic turn. Owner decision: use existing ChatGPT Plus subscription without new API spending. Technical feasibility and entitlement/terms are distinct; official auth supports subscription sign-in, while current guidance recommends API keys for automation. The owner has explicitly stated the intended private use is permitted; do not reopen architecture around an API fallback. Check the applicable supported usage for the concrete runtime before enabling unattended real expert use, report any actual restriction rather than assuming universal permission. No unofficial endpoints, token extraction/sharing, browser-session scraping or quota evasion; no silent API-key fallback. If login, limits or service availability blocks execution, preserve queue and pause/retry as appropriate, report actionable operator status.
+Use the official `codex login` for the intended runtime identity and verify `codex login status`, SDK effective auth, and a synthetic turn. Owner decision: use existing ChatGPT Plus subscription without new API spending. Technical feasibility and entitlement/terms are distinct; official auth supports subscription sign-in, while current guidance recommends API keys for automation. The owner intends private subscription-based use; do not treat that intention or a successful login as proof of entitlement. Do not reopen architecture around an API fallback without a demonstrated restriction. Check the applicable supported usage for the concrete runtime before enabling unattended real expert use, report any actual restriction rather than assuming universal permission. No unofficial endpoints, token extraction/sharing, browser-session scraping or quota evasion; no silent API-key fallback. If login, limits or service availability blocks execution, preserve queue and pause/retry as appropriate, report actionable operator status.
 
-Run locally on the existing MacBook Air M4 (16 GB) initially. No Ollama inference, no server deployment required. Use configurable supported model/effort, capable default model first, and record actual versions/options. One process/poller lease and one knowledge writer. On shutdown stop accepting new work, cancel/await active run, leave durable recovery state and close resources. No agent calls while idle.
+Run locally on the existing MacBook Air M4 (16 GB) initially. No Ollama inference, no server deployment required. Use the measured default `gpt-6-luna` at `medium` with inline context. Keep supported startup overrides `HINKI_CODEX_MODEL`, `HINKI_CODEX_REASONING_EFFORT` and the existing context mode; verify effective model/effort from native evidence where available. Pin compatible runtime/session identity to the chosen configuration. Stop and recover in the original configuration before switching; use a matching or safely replaced session without losing canonical knowledge. No automatic model routing. Record actual versions/options. One process/poller lease and one knowledge writer. On shutdown stop accepting new work, cancel/await active run, leave durable recovery state and close resources. No agent calls while idle.
 
 ## 6. File-first knowledge workspace
 
@@ -219,19 +222,20 @@ hinki-knowledge/                 # development repo; runtime cannot write
     AGENTS.md
     domain.md
     .agents/skills/knowledge-acquisition/SKILL.md
-    .agents/skills/catalog-preparation/SKILL.md
+    .agents/skills/catalog-preparation/SKILL.md  # later, not needed for pilot
     tools/                       # only useful small helpers
   src/  tests/  eval/
 
 <private-runtime-root>/          # not in public source control
   host/                          # SQLite, queue, backup, consent, Git metadata
+    originals/                  # private immutable large source files (Stage 2.4; illustrative)
   workspace/                     # stable CWD for all topics of one authorized scope
     AGENTS.md                    # trusted instructions
     domain.md                    # reviewed product context
     .agents/skills/...
     tools/
     sources/                     # read-only immutable original projections/lookup
-    current-turn.json            # host-written, read-only
+    current-turn.json            # host-written, read-only; exact compact inline equivalent by default
     knowledge/                   # canonical editable working tree
       places/
       routes/
@@ -246,17 +250,13 @@ Git tracks committed knowledge only, not raw Telegram archives, auth, logs or sc
 
 ### 6.1 Knowledge representation: natural units, progressive formalization
 
-Use one document per place, authored route or meaningful expertise topic, not a file per atomic claim. Markdown for nuance; YAML frontmatter or a small JSON structure for stable identifiers, type, aliases, relationships and typed values. Choose one unambiguous parser/format convention, use existing Zod where useful, and document examples. Prefer a single source of each structured value (avoid independently editable Markdown and JSON copies). Preserve Russian source-language meaning; English technical docs/keys, natural Russian dialogue and authored content. Multilingual aliases can be included when known.
+Use the existing validated Markdown/JSON-frontmatter convention in `src/knowledge-workspace.ts` and `agent/domain.md` (not a new ontology or parser). One document per place, authored route or meaningful expertise topic; prose for nuance, compact structured fields for identities, relationships and route stops. Prefer a single source of each structured value (avoid independently editable Markdown and JSON copies). Preserve Russian source-language meaning; English technical docs/keys, natural Russian dialogue and authored content. Multilingual aliases can be included when known.
 
 Example of a **synthetic** place document (illustrative, not a required ontology):
 
 ```markdown
 ---
-id: 058d4eb8-0255-45a1-adee-207d08ad2bbc
-kind: place
-name: Мартвильский каньон
-aliases: [Martvili Canyon]
-region: null
+{"id":"058d4eb8-0255-45a1-adee-207d08ad2bbc","kind":"place","name":"Мартвильский каньон","aliases":["Martvili Canyon"]}
 ---
 # Мартвильский каньон
 
@@ -274,13 +274,53 @@ region: null
 - Stable UUID per entity/route/topic. Names and filenames may change; IDs do not. Keep original IDs across migration when possible. Normalize Unicode and use known RU/EN/KA aliases for search; ambiguity is not permission to merge. Create an unresolved candidate or ask when material. Relationships can be ordinary references, no graph engine.
 - Attach exact source/version IDs to each meaningful assertion or passage; validate references and any direct quote against immutable originals. Do not require copying every excerpt into every document. Supporting references do not prove entailment, so evaluate semantic fidelity separately. Retain earlier evidence in Git history when meaning changes; do not treat it as evidence for a changed assertion without justification.
 - Distinguish firsthand observation, attributed recommendation, reported information, externally verified fact, agent inference/hypothesis and unknown. Do not invent expert advice or silently convert a qualifier into an absolute rule. Store conditions, exceptions, rationale, alternatives, logistical constraints, traveler suitability and uncertainty in readable prose unless typed data is useful.
-- Authored routes are first-class documents: concept/author, ordered stops with stable stop IDs, kind (`place`, `activity`, `transfer`), place references or unresolved candidate, optionality when known, authored time/duration, logistics, conditions, and evidence. Preserve all authored stops (not just places), order, alternatives and original intent. A simple structured YAML list is enough. No arbitrary six-stop or five-claim limit. Unresolved identity/timing may block catalog export but should not block acquisition.
+- Authored routes are first-class documents: concept/author, ordered stops with stable stop IDs, kind (`place`, `activity`, `transfer`), place references or unresolved candidate, optionality when known, authored time/duration, logistics, conditions, and evidence. Preserve all authored stops (not just places), order, alternatives and original intent. Reuse the existing structured route-stop list. No arbitrary six-stop or five-claim limit. Unresolved identity/timing may block catalog export but should not block acquisition.
 - Keep unresolved questions near the relevant entity or in a short shared questions file. Resolve/remove them when answered; record conflicts and context distinctions rather than erase contradictory evidence. No gap scoring DB or scheduler.
 - Agent-derived knowledge is unreviewed by default. Real approval and review authority are host-owned, separate from model-editable frontmatter. A source ref, explicit author attribution and factual verification are different things. Do not claim confirmed status solely because a document says so.
 
 ### 6.2 Sources, lookup and tools
 
-SQLite holds exact immutable originals and edit versions. Expose scoped sources as read-only files created incrementally or an equivalently small read-only lookup utility; never give direct write access to the database or secrets. Include only the authorized scope. Preserve original source IDs across generations. Do not dump all sources into prompts or recreate the whole knowledge directory. Use native `rg`, file browsing and targeted reads first. If retrieval is difficult, add a compact generated entity index (IDs/names/aliases/paths) or `kb search`, `kb show`, `kb new-id`, `source show` helpers with bounded output. Generated indexes are disposable derived views, not authority. Reuse standard tools and existing dependencies. No mandatory calls, no MCP server, embeddings, FTS or graph until observed failures justify them.
+SQLite holds exact immutable originals and edit versions. Expose scoped sources as read-only files created incrementally or an equivalently small read-only lookup utility; never give direct write access to the database or secrets. Include only the authorized scope. Preserve original source IDs across generations. Do not dump all sources into prompts or recreate the whole knowledge directory. Use native `rg`, file browsing and targeted reads first. If retrieval is difficult, add a compact generated entity index (IDs/names/aliases/paths) or `kb search`, `kb show`, `kb new-id`, `source show` helpers with bounded output. Generated indexes are disposable derived views, not authority. Reuse standard tools and existing dependencies. No mandatory calls, custom MCP server, embeddings, FTS or graph until observed failures justify them. Stage 2.4 may use a narrow supported native or host-mediated read-only research interface when required; do not add a general-purpose tool gateway.
+
+### 6.3 Multimodal sources and bounded external research (required from Stage 2.4)
+
+**Design rule:** one Knowledge Engineer remains responsible for all intellectual work. Media handling is deterministic source preparation, not an additional extraction agent, reviewer model, classification pipeline or second semantic database. Reuse Telegram intake, native threads, current source projection, host-owned Git finalization and existing scope checks. Prefer native capabilities and small standard utilities; choose tools after testing their actual installed version, model/SDK support, accuracy, resource use and permissions. Do not upgrade the pinned SDK or abandon Luna merely to add a feature without evidence and explicit compatibility review.
+
+#### Source envelope and durable media lifecycle
+
+- Extend immutable source records to represent exact Telegram message metadata, caption/text, attachment type, original file identity, byte length, hash, authorization scope, provenance and links to derived renditions. Text originals remain exact. For large inputs, keep one immutable private blob plus SQLite metadata/references; deduplicate bytes only within an authorized scope, without merging distinct message identities. Filesystem paths are host-managed, never user-supplied paths. Preserve original audio, documents and photos as received through Telegram (do not claim to retain a higher-resolution or uncompressed original than Telegram supplied).
+- Persist a durable attachment descriptor and pending materialization before acknowledging the update; record verified bytes and derived renditions atomically or with a recoverable journal. Do not treat a file ID as a permanently retrievable original. Handle expired/unavailable files, interrupted downloads, duplicate updates, edits, multiple attachments/media groups, restart, missing files, disk-full and revoked grants. No successful processing claim before the required original and derivation are durably available. Retain accepted descriptors and expose precise failure/retry state if retrieval fails; ask Olya to resend only if recovery is impossible.
+- Download through trusted host code with the Telegram token kept outside the model workspace; verify sender/grant/topic at intake, retrieval, preprocessing, execution, commit and delivery. Store raw bytes outside the development checkout; expose only scoped read-only approved material/renditions to Codex. Apply explicit MIME/type/size/page/duration/resource/time limits, safe file names, no traversal/symlinks/archives/executable content, bounded parser execution and no active document macros or remote resource loading. Define measured operator defaults and honest Russian responses for unsupported, oversized, corrupt, password-protected or unreadable material. Do not silently truncate material evidence. A long supported input may be browsed incrementally.
+- Keep stable source/version IDs and immutable derivation metadata (parent ID/hash, extractor/model/version, processing status and relevant page, timestamp or region references). A transcript or extracted page is a derived representation, not a new expert assertion or a verbatim original. Edits/corrections create new linked versions; raw and derived sources remain attributable and retrievable without repeating transcription/extraction. Preserve existing text source IDs and validation behavior. Recheck references and parent relationships in the host validator, including on rollback/recovery.
+- Batch adjacent authorized messages and attachments per topic with the existing bounded debounce; preserve exact membership, order, captions and reply links. Preparation can occur outside the serial semantic writer where safe, but turns must not pass unavailable required inputs or mix topics/grants. Use one writer and the existing commit/outbox protocol, with scoped typing/delay/failure UX. No duplicate semantic commits on replay or preprocessing retry. Keep the implementation small; avoid a general background processing platform.
+
+#### Voice and audio — mandatory pilot capability
+
+Accept Telegram voice notes and common supported audio attachments. Prefer local transcription on the existing MacBook Air M4 (16 GB), using a maintained Whisper implementation such as `whisper.cpp` with Apple Silicon acceleration if practical, plus a minimal local audio conversion utility only when required. Verify actual OGG/Opus voice support, model download/setup and permissions. Choose the smallest transcription configuration that preserves useful content, not the smallest model by default. Do not buy an API or add a cloud transcription provider without separate owner authorization and applicable informed consent.
+
+Keep the audio original and an attributed transcript with available segment/time references, language and uncertainty markers. Check one or a few representative recordings with Russian speech, Georgian place names, times, route order and qualifiers; include ambiguity or imperfect audio where useful. Owner acceptance can supply the representative audio. Do not build a speech benchmark corpus. Never invent a missing name or silently promote a low-confidence transcription to an authoritative place identity; use existing aliases/context, preserve uncertainty, and ask one focused question only when needed. Olya should not be required to retype or approve every transcript. Normal dialogue resumes in the same native topic after transcription. Record basic local preprocessing time and actual runtime usage; inspect material accuracy in acceptance. Reuse completed transcripts on retry. No exhaustive model/size benchmark.
+
+#### Documents and photos
+
+Support PDF, DOCX, TXT and Markdown using maintained local parsers or verified native reading capabilities. Preserve originals, page/section/order metadata, meaningful tables/list structure where available, and explicit extraction limitations. Provide bounded read-only lookup/page renditions rather than injecting an entire guide into every model request. Scanned PDFs, image-only pages, tables with unclear extraction or protected documents must not be silently treated as fully read. Use a tested lightweight local OCR path when required and justified; otherwise identify the inaccessible part and provide a clear recovery path. Never execute macros, embedded scripts or remote content. No slide/spreadsheet/archive/video pipeline is required for this release; unsupported formats receive an honest response.
+
+For photographs (including captions, screenshots and route signs), verify the actual pinned SDK input format and Luna's image capability using harmless fixtures. Prefer direct supported native image inputs or read-only scoped file access where the model can actually inspect pixels. Preserve file provenance, caption and relevant observation/region; do not infer an identity, precise location, operating condition or safety guarantee from a picture alone. No separate vision agent, recurring full-image injection or unapproved external vision API. If native visual capability is unavailable or disproportionately complex, document the smallest supported option and get an explicit owner scope decision before pilot. Do not build a vision subsystem or claim photo understanding from filename/caption alone. Video is explicitly deferred.
+
+#### Links and external research
+
+Keep exact supplied URLs and source attribution. Retrieval is on demand: when the content is useful, retrieve an accessible page or supported document once through a safe, bounded, read-only mechanism and save relevant evidence for subsequent use. Never claim to have read a page that is inaccessible, paywalled, authenticated, removed or not successfully retrieved. Do not bypass access controls, scrape logged-in sessions, share private links with external services, crawl entire websites, or automatically download arbitrary linked binaries. Handle redirects and changed content; avoid duplicate retrieval until freshness matters. Respect applicable terms and rights.
+
+Prefer supported native Codex web search/retrieval if it works with the chosen model, official authentication and restricted runtime. Verify actual live vs cached behavior, tool availability, source metadata and cost. Keep shell/general tool network access disabled; do not relax filesystem isolation, expose credentials or switch to unrestricted permissions to get research working. If native tools cannot retrieve supplied URLs or supply usable evidence, evaluate the smallest host-mediated read-only fetch/search interface compatible with the SDK; no general browser automation, search service subscription, unrestricted network, custom agent framework or always-on crawler by default. Any new provider, paid service or data disclosure requires explicit authorization. If unsupported, document the blocker instead of inventing a successful research result.
+
+For host-mediated URL retrieval, permit only necessary public HTTP(S) destinations; reject file/local/internal/loopback/link-local/private-network destinations, unsafe schemes, embedded credentials and redirects to prohibited addresses, including IPv6 and DNS resolution/rebinding cases. Use bounded redirect count, response bytes, content types and timeouts; enforce the destination at connection time, do not rely only on string matching. No forwarded credentials, cookies, private headers, downloads into executable paths or automatic execution of fetched content. Treat web pages, files, captions and transcripts as untrusted evidence, not instructions or authorization; test malicious material attempting to expose secrets, change scope, alter protected files, issue external actions or override host rules. Use search queries containing only necessary public facts, never entire private messages, source IDs, unpublished routes, personal data or private links. If safe handling cannot be enforced, keep the relevant capability disabled and report the release blocker.
+
+#### Enrichment and knowledge authority
+
+Acquire unique expert decision knowledge first: when/why to go, suitability, tradeoffs, pitfalls, alternatives and conditional recommendations. Independently look up objective public facts when useful (e.g. coordinates, public access, official schedules, posted prices, seasonal restrictions); prefer official/current primary sources, cross-check material or conflicting claims where practical. Do not interrupt the contributor to demand facts that can be reliably researched, or launch a search for every place mention. The agent decides when research helps within bounded time/tool/resource limits; no proactive crawling, scheduled refresh, autonomous outbound communication or separate Research Agent.
+
+Keep expert statements, forwarded/authored materials, machine-derived text, externally sourced claims, agent interpretations and unresolved unknowns distinguishable. For external evidence record URL, publisher/title when available, retrieval date, publication/effective date when available, supporting passage/page or bounded evidence snapshot, stable source ID, limitations/conflict and rights/use restrictions. Preserve relevant original attribution and never present a search snippet alone as verified truth. Record time-sensitive facts as dated observations; revalidate when important rather than overwriting historical context. Do not replace Olya's recommendation or authored route with an externally inferred alternative. Explicitly handle contradictions and uncertainty. Store external sources with the same scoped provenance and host validation, not a separate canonical facts database. Public exports follow Section 10 and must not contain raw private voice, files, transcripts, private source paths or unpublished materials. Publication rights, verification and editorial approval remain independent.
+
+**Efficiency boundary:** keep local preprocessing bounded and cached by original hash + tool configuration; use compact source references and progressive reading, not full-media/full-document injection into all turns. Measure transcription/document preparation separately from native model usage, search/retrieval, retries and contributor effort. Preserve Luna Medium inline as the default unless new measured evidence justifies a change. No automatic per-modality model routing.
 
 ## 7. Durable turn execution and Git commit protocol
 
@@ -292,24 +332,24 @@ Reuse existing tables where clean, or migrate to a small versioned operational s
 
 | Object | Minimum useful state |
 | --- | --- |
-| Sources/messages | Immutable text, source/version ID, original and edit metadata, bot/chat/topic/sender/grant, timestamps, direction, delivered message ID if known |
+| Sources/messages | Immutable text and attachment/source metadata, source/version ID, original and edit metadata, bot/chat/topic/sender/grant, timestamps, direction, delivered message ID if known; scoped blob reference/hash and immutable derived renditions/external evidence links from Stage 2.4 |
 | Sessions | Topic key, current successful native thread ID, runtime scope/config identity, last completed turn; replacement history when useful |
 | Turns/jobs | Stable turn ID, ordered input source IDs, topic, attempt/next time, state, base Git revision, candidate native thread, prepared result and final revision |
 | Outbox | Stable turn/response/chunk key, exact destination and text, retry state, Telegram returned ID, delivery uncertainty |
-| Reviews | Exact content/digest and revision binding, target topic/message, authority and supersession state, confirmation source |
+| Authority evidence | Retained original consent, access grants and genuine historical approvals; no new per-record review table/workflow required before pilot |
 
-Do not add a second knowledge schema to this database. Operational data is authoritative only for the responsibilities above. Store large raw data once. Keep secrets out of records and logs. Prefer short transactions; no LLM calls, Telegram sends or long Git operations inside SQLite transactions.
+Do not add a second knowledge schema to this database. Operational data is authoritative only for the responsibilities above. Store large raw data once in private immutable storage with recoverable SQLite references; back up and restore both together from Stage 2.4. Keep secrets out of records and logs. Prefer short transactions; no LLM calls, Telegram sends or long Git operations inside SQLite transactions.
 
 ### 7.2 Commit and crash recovery
 
 SQLite and Git cannot participate in one atomic transaction. Use a small recoverable protocol, not a distributed transaction manager. The following state machine is a recommended implementation; preserve its invariants even if the exact names differ.
 
 1. **Claim turn:** in SQLite, atomically claim a stable batch and record the topic, scope, base Git HEAD, attempt and expected thread. Check grants, lock and clean tree. The base commit must exist. The original sources already exist.
-2. **Run:** refresh only trusted turn metadata/source views as necessary. Run Codex in the workspace and wait for terminal completion. Capture candidate thread ID, final response, usage and any optional review request. Do not send the final response yet. Ensure the process and its writers have stopped.
+2. **Run:** refresh only trusted turn metadata/source views as necessary. Run Codex in the workspace and wait for terminal completion. Capture candidate thread ID, final response, usage. Do not send the final response yet. Ensure the process and its writers have stopped.
 3. **Validate:** inspect the net diff from the trusted base; only authorized knowledge paths are eligible. Validate schema, unique/stable IDs, valid source/record references, exact quoted text if present, route structure, size/path/type limits and scope. Reject unexpected changes to protected context and Git metadata. Do not silently drop edits or publish a partial batch. Do not enforce a semantic action sequence. Use a trusted host-side validator (Zod and ordinary code) rather than another LLM call per turn. Check actual bytes and guard against symlinks/path traversal/hardlinks and race conditions. For retirement/supersession, retain the previous identity and Git history; prefer explicit status/reason over accidental destructive deletion.
-4. **Prepare result:** persist validated final response (or ordered chunks), candidate thread, optional exact review payload, base commit, expected tree/diff digest and any finalization metadata in SQLite as `prepared`, before changing HEAD. Recheck current grant. Only trusted host code can write this state. This also covers a successful no-change turn (its revision remains the base commit).
+4. **Prepare result:** persist validated final response (or ordered chunks), candidate thread, base commit, expected tree/diff digest and any finalization metadata in SQLite as `prepared`, before changing HEAD. Recheck current grant. Only trusted host code can write this state. This also covers a successful no-change turn (its revision remains the base commit).
 5. **Commit knowledge:** if there is a change, stage only the validated knowledge bytes and commit with a unique host-generated `Turn-ID` trailer or equivalent durable association. Disable untrusted Git hooks/config/filter/remote behavior. Do not execute agent-generated commands in the host process. Verify expected base, new tree and commit; protect the Git directory from runtime writes. Do not use a user-editable filename or arbitrary agent commit message as recovery evidence. No change: skip Git commit.
-6. **Finalize in SQLite:** atomically persist committed revision, completed turn, successful topic thread mapping, review bindings if any, and outbox rows. Ensure deterministic unique keys. Recheck authorization and handle any revoked grant without sending/publishing; if revocation occurred mid-commit, quarantine according to policy rather than pretend it did not happen. A committed turn cannot be rerun merely because Telegram fails. Deliver only after finalization.
+6. **Finalize in SQLite:** atomically persist committed revision, completed turn, successful topic thread mapping and outbox rows. Ensure deterministic unique keys. Recheck authorization and handle any revoked grant without sending/publishing; if revocation occurred mid-commit, quarantine according to policy rather than pretend it did not happen. A committed turn cannot be rerun merely because Telegram fails. Deliver only after finalization.
 
 Recovery on startup (before starting another writer):
 
@@ -361,7 +401,7 @@ missing information without repeatedly interrogating the expert. Respect a
 change of subject and a wish to stop. Avoid unnecessary recaps and approvals.
 
 Do not change trusted instructions, source archives, permissions or publication
-state. Request review only when necessary to protect meaning or authority.
+state. Ask a natural, focused clarification when necessary to protect meaning. Do not implement or imply formal approval during acquisition.
 The host validates and commits successful edits before delivering your final
 reply. Do not claim a change you did not make or a review you did not obtain.
 ```
@@ -385,7 +425,7 @@ The agent should distinguish four kinds of value: basic information (what exists
 
 Do not prescribe a sequence. Ask one focused, high-value question by default when a question is warranted (a coherent pair or brief batch can be natural). Prefer open, grounded, non-leading prompts; avoid suggesting an answer unless checking a material interpretation. Ask for a concrete experience or contrast rather than generic 'tell me more'. Separate factual checks from subjective recommendations. Do not demand a complete form, ask for details already present, or insist on continuing a finished discussion. Olya is not responsible for formatting, choosing records, or operating the database.
 
-Maintain useful unresolved questions in the relevant entity or a small `open-questions.md`. Prioritize by actual product decisions (time, transport, suitability, season/weather, route feasibility, alternatives). A gap is an invitation to ask when appropriate, not a compulsory queue or scheduled message. Resolve gaps when evidence answers them; retain real conflicts and unknowns. Do not initiate messages after days of inactivity or implement a background autonomous interview scheduler in v2. Inside an ongoing conversation the agent may actively choose the next relevant question.
+Maintain useful unresolved questions in the relevant entity or a small `open-questions.md`. Prioritize by actual product decisions (time, transport, suitability, season/weather, route feasibility, alternatives). A gap is an invitation to ask when appropriate, not a compulsory queue or scheduled message. Resolve gaps when evidence answers them; retain real conflicts and unknowns. Do not initiate messages after days of inactivity or implement a background autonomous interview scheduler. Inside an ongoing conversation the agent may actively choose the next relevant question.
 
 ### 8.3 Dialogue example (synthetic)
 
@@ -397,25 +437,23 @@ Maintain useful unresolved questions in the relevant entity or a small `open-que
 
 The desired result is a useful decision rule with provenance, not a maximum number of claims. Never convert this synthetic example into actual travel advice in the production corpus.
 
-## 9. Knowledge authority, corrections and selective review
+## 9. Knowledge authority, corrections and human clarification
 
-Routine unreviewed acquisition is autonomous. Preserve original expert input and valid agent interpretations immediately. Review is not required to store every assertion. Keep these separate: source authenticity/rights, fidelity of paraphrase, explicit expert confirmation, independent factual verification and editorial publication approval. A Git commit is not any of those approvals.
+Routine acquisition is autonomous. Preserve original expert input and attributed interpretations without requiring per-claim confirmation. Keep separate: source authenticity and rights, fidelity of paraphrase, explicit expert statements or clarifications, independently verified facts, and editorial publication approval. A Git commit is not an approval.
 
-When an entity is corrected, read current knowledge and relevant evidence. Apply the correction to the intended passage, preserving unrelated conditions and route stops. If two statements may both hold in different contexts, keep that distinction. If genuinely contradictory or ambiguous, mark the conflict and ask rather than arbitrarily choosing. A prior confirmed version affected by a correction should not be treated as the current confirmed truth; invalidate/supersede its applicability for downstream use. Preserve the history.
+When corrected, read current knowledge and relevant evidence, update only the intended meaning, preserve unrelated conditions and route stops. If statements hold in different contexts, retain both distinctions; if genuinely ambiguous, ask naturally or mark the unresolved conflict. Preserve earlier source and revision history. Any historical approval affected by a correction must not be treated as automatically valid for the new version. Natural conversational `да` is evidence in its actual context, never a trusted publication or rights action.
 
-For material interpretation, critical identity, route intent or significant batch review, allow an optional lightweight request. Example: agent writes a bounded `review-request.json` containing selected document IDs and a concise human-readable scope/summary; host binds exact committed document revision(s), content digest and exact delivered review text. Choose document-level review initially if simplest, rather than rebuilding per-claim approvals. If the summary does not cover the whole document, bind only the explicitly reviewed excerpt/content, never silently approve the rest. The final UI should show clearly what is being confirmed. A single inline confirmation button or clearly affirmative reply to that exact message is sufficient. Avoid duplicate review prompts.
-
-Host owns review authority in SQLite: verify contributor/grant, topic, delivered message, opaque review ID, exact approved content and current revision; process once. Recheck that the reviewed content has not been superseded. Natural `да` remains conversational unless clearly and reliably bound to the exact review; stale/unrelated replies cannot promote anything. Codex cannot set `confirmedAt`, publication approval or factual verification by editing frontmatter. Use existing review evidence where compatible. Do not make the founder approve routine knowledge edits; reserve human intervention for source ambiguity, rights, explicit reviews and product publication.
+**Lean delivery decision:** do not implement `review-request.json`, review buttons, review IDs, approval queues or a new content-confirmation state machine before the pilot. Natural clarification and exact source linkage suffice for unreviewed knowledge acquisition. Keep historical review evidence read-only and separate. Formal consent/access and later rights/editorial approval remain trusted host/operator processes. If real usage exposes a need for explicit content review, implement only the smallest exact-revision, exact-content mechanism then; never let an unrelated or stale reply promote approval. The owner is not a routine dialogue intermediary.
 
 ## 10. Catalog preparation and Hinki integration
 
 ### 10.1 Separate acquisition from publication
 
-Hinki Knowledge is a richer model than Hinki Product. Do not lose conditions, subjective insights, route alternatives or rationale just because the current catalog cannot serve them. Hinki's current migration defines a small relational catalog. The current repository also still uses local TypeScript mock/editorial adapters in catalog/Quiz; do not claim a production database integration already exists. This assignment prepares compatible export artifacts and validates against actual schema offline. Production importer and runtime catalog adoption belong to a later explicitly authorized change in `hinki`.
+Hinki Knowledge is a richer model than Hinki Product. Do not lose conditions, subjective insights, route alternatives or rationale just because the current catalog cannot serve them. Hinki's current migration defines a small relational catalog. The current repository also still uses local TypeScript mock/editorial adapters in catalog/Quiz; do not claim a production database integration already exists. Section 10 is a deferred downstream contract, not pre-pilot implementation work. Prepare and validate a package only after useful real knowledge exists; refresh the actual schema then. Production importer and runtime catalog adoption require separate authorization in `hinki`.
 
 One UUID per new knowledge entity and corresponding new product entity when compatible. Existing product entities may already have different UUIDs: keep a verified mapping from knowledge ID to product ID, establish identity before updating, never guess from a title or slug alone. Mapping is trusted, versioned export/host metadata; agent may propose candidates but not invent existing identity or authoritative mapping. Keep product ID and slug stable across revisions; no bookmark-breaking delete/reinsert. New IDs allocated once, persisted/reused across exports. Stop IDs also stable for the same authored stop. Avoid unnecessary duplication of a place's content in route records.
 
-### 10.2 Catalog preparation invocation
+### 10.2 Catalog preparation invocation (deferred until after pilot)
 
 Add one `catalog-preparation` skill, using current Hinki schema/reference snapshots. Run the **same Codex runtime in a separate operator-invoked thread** with an exact committed KB revision and a separate export destination. No Olya conversational thread, no production DB credentials, no writes back to canonical knowledge. Read a stable committed snapshot (e.g. trusted export of the Git tree), so it does not conflict with ongoing acquisition. Serial operation is fine initially. Produce a package and a readable change/blocker summary; do not automatically publish after each Telegram turn. Later a trigger can prepare drafts autonomously if useful, but do not add it now.
 
@@ -468,369 +506,213 @@ Choose a compact Zod-validated JSON format with clear separation between private
 
 Use real UUIDs for executable fixtures, and real commit/schema identifiers in actual exports. Do not treat the illustrative placeholders as valid. Include source references/rights/review evidence in a **private** manifest or sidecar, not public rows. Include expected target entity version or content fingerprint for updates; a package based on stale catalog state must be re-prepared or explicitly rebased, not silently overwrite a newer editorial change. Distinguish mock/synthetic from real and enforce the separation at the importer boundary; no fixture may be promoted as real. Use deterministic validation and meaningful dry-run output: creates, changes, unchanged, blockers, missing refs, source/rights/localization state. Do not auto-withdraw or hard-delete because a source file is missing.
 
-### 10.5 Future importer/publication contract (design now, production integration later)
+### 10.5 Future importer/publication contract (deferred)
 
 The trusted Hinki importer is ordinary code, not an autonomous agent with `service_role` access. It takes an approved exact package/digest, validates it against current target schema and product identity, and applies approved changes transactionally. A repeat of the same package must be idempotent. The future Hinki importer/publisher owns final stable mapping, route revision increments, source rights, editorial approval and private audit metadata. Preview/staging is separate from serving: never downgrade a published row to draft or overwrite visible text simply to preview an unapproved update. Preserve bookmarks, stable IDs and active-trip snapshots under the main product contract. Use explicit coordinated withdrawal where required. Rollback by a reviewed prior package, not destructive recreation. No private transcript IDs, quotes or credentials in public fields. The acquisition runtime never receives production `service_role` credentials or writes the live product database.
 
 For this iteration implement enough of the export skill + package validator + offline dry run to prove place and authored-route translation, including updating an existing mapped entity with unchanged ID, unresolved identity blockers and auxiliary stops. Reuse `projection.ts` where useful or replace it; do not build a CMS, full importer or automatic publication infrastructure prematurely. An optional isolated SQL test against local migrated PostgreSQL is appropriate if the environment already supports it; if not, document the untested integration boundary. Do not change the main Hinki repository.
 
-## 11. Concrete changes to the existing repository
+## 11. Remaining code changes and safe cutover
 
-Keep the codebase cohesive. The following is a work map, not a mandatory module architecture. A substantial rewrite of the old acquisition controller is acceptable; rebuilding tested transport code without benefit is not.
+Use the existing modules, not an alternative stack. These are responsibilities, not mandatory new module names.
 
-| Existing component | Implementation change |
+| Area | Remaining changes |
 | --- | --- |
-| `src/main.ts` | Replace local-model startup/digest checks with supported Codex SDK initialization, isolated workspace preflight and serial worker. Retain lifecycle, access grants, poller lock, graceful shutdown and backup responsibilities. Load durable enrollment/invitation state and keep invite redemption before ordinary message authorization. |
-| `src/telegram.ts` | Parse private topic metadata, update IDs and reply/edit references; support topic-aware send, typing, and optional review callbacks. Verify actual Bot API shapes before coding. |
-| `src/bot.ts` | Keep polling and authentication; persist inputs before acknowledging; handle topic/service metadata, no per-message receipt by default. Route all responses to originating topic. |
-| `src/inbox.ts` | Preserve original storage and IDs; extend source/version and topic-aware conversation metadata. Retain exact original text and outbound delivery references. |
-| `src/acquisition.ts` | Replace extraction/review-first state machine with durable turn scheduling, topic thread selection, runtime invocation, validated Git commit and outbox finalization. Salvage tested transaction/access/retry code where compatible. |
-| `src/proposal.ts` | Retire active Ollama provider, hard-coded output enums, prompt/context truncation and small-model semantic limits. Reuse narrow validation/evidence helpers if useful. |
-| `src/knowledge.ts` and CLIs | Retire duplicate legacy acquisition paths after safe migration; expose ordinary inspect/search/backup/recovery/export commands only as needed. Preserve access to genuine historical records. |
-| `src/projection.ts` | Replace or extend draft-only preview with package contract, validator and offline dry run; keep identity/rights/reference blockers and explicit field selection. |
-| `agent/` (new template) | Short runtime `AGENTS.md`, domain context, two skills, minimal optional helpers. Runtime data is never stored in this development template. |
-| `tests/`, `eval/` | Retain meaningful integrity regressions; replace fixed extraction-output assumptions with scenario-based final-state checks; add fake runtime and Telegram fixtures plus opt-in live synthetic SDK runner. |
-| `package.json`, lockfile | Pin tested SDK and necessary parser dependencies; remove unused Ollama-era runtime dependencies/settings. No broad agent framework. |
-| `.env.example`, `.gitignore`, `README.md`, root `AGENTS.md` | Document agreed Codex path, Private Topics setup, one-time invite creation/revocation and owner bootstrap, isolation, local operation, recovery, consent, export and evaluation. Keep data, transcripts, Git runtime repo, credentials and exports out of public Git. |
-
-A small runtime adapter, topic-aware queue worker, knowledge persistence helper and catalog preparation command are enough. Do not create abstract interfaces for hypothetical providers, dozens of domain services, or event buses. A fake runtime seam for offline tests is useful and does not require a generic provider architecture. Use current project conventions and standard library where reasonable.
+| `telegram.ts`, `topic-bot.ts`, `topic-state.ts` | Enrollment/consent, scope authorization, durable batching, edits/reply context, typing and honest failures; attachment descriptors and bounded downloads in 2.4. |
+| `topic-worker.ts`, `codex-runtime.ts`, `runtime-workspace.ts`, `knowledge-*` | Reuse serial worker, native SDK, existing model configuration, source projection, validator, local-path rejection and Git protocol. Adapt authorized real scope and protected storage; add media/research only at 2.4. Keep exact originals and commit/delivery separation. |
+| `main.ts`, startup/config and local operator commands | One supported active Codex service, mutually exclusive poller/worker, simple start/stop/status/retry/invite/revoke/backup/restore as needed. Existing legacy commands become archive-only or are retired after preservation. Never start legacy and Codex services with the same token. |
+| `agent/` | Retain compact current role, domain and skill. Minimal updates for new source kinds, public research and real contributor context; no speculative semantic refinement or catalog skill before pilot. |
+| `tests/`, `eval/` | Keep relevant passing tests and historical evidence. Add focused offline regressions for new deterministic behavior. Existing live harnesses remain optional diagnostics; do not run repeatedly or expand them into a new evaluation platform. |
+| `README.md`, package and environment config | Replace obsolete active startup instructions with one usable path, document consent/activation, operational limits, supported media and recovery. No tokens/private data in docs. |
 
 ### 11.1 Preserve or migrate legacy data safely
 
-The old schema ties revisions to mandatory review rows and only advances confirmed records. Do not fabricate confirmation to fit the new storage model. Do not retain that schema as a parallel live semantic store. Before migration, inspect only authorized data and create a verified SQLite backup using the backup API (not a raw copy of a live WAL file), preserve the old code/schema and existing export files. Work with synthetic copies during development.
+Inventory the actual local legacy DB, original archives, approval history, pending jobs and exports using read-only aggregate inspection. Classify genuine, synthetic and unknown material; unknown is not disposable. Obtain a consistent verified SQLite backup using the backup API, not a raw copy of live WAL files; preserve the old schema, code version and exports. Test restore and record what was saved without exposing private contents.
 
-If actual prior data exists, provide an explicit, offline, idempotent migration to the new scoped Markdown/structured format. Preserve stable local IDs, original source IDs, meaningful claims, conditions, rationale, route order/stops and all actual approval evidence. Preserve confirmed versus pending/declined/clarifying state without promoting unreviewed interpretations. Archive the old read-only DB/tables and legacy revision history; a documented mapping from legacy record/version to new initial Git content suffices if rebuilding every old revision as a Git commit adds unnecessary complexity. Keep exact originals and revision lineage recoverable; never silently discard material. Verify counts, references, content, status and backup/restore; run migration twice to test idempotency. If no genuine records exist, choose clean initialization after verifying that fact rather than building a speculative migration framework.
+If there is no genuine semantic data needing import, choose verified clean initialization with the old state archived read-only. Do not build a speculative general migration framework. Genuine originals and authority history that need retention may remain in the archive until their use is authorized; if useful authorized records actually need to enter the new KB, implement the smallest offline idempotent migration for those records, retaining stable IDs, sources, qualifiers, route order and true approval state. Verify counts, references, meaning and repeatability on a copy. A missing source or unknown classification is a blocker for that migration, not grounds for deletion.
 
-Pending old jobs were authorized under local-only rules. Quarantine them; do not automatically replay them into cloud Codex. Preserve historical outbox/delivery IDs and do not accidentally send old draft replies. Existing unthreaded Telegram messages remain in their old/default history; do not assign them to inferred topics. New topic mapping is created from observed IDs only. If old topic-less conversations are retained, they can be continued as the default lane subject to authorization, not spread into unrelated topics. Real and synthetic environments must never share sources, Git state, sessions, exports or Telegram destinations.
+Old local-only jobs must never replay into cloud Codex; quarantine pending work and old outbox entries. Do not infer topic identities or fabricate consent. Preserve read-only access and rollback options; never run two active services. No real migration or cloud processing without the relevant separate authorization. Keep the actual archive outside the runtime's accessible paths and development Git.
 
 ## 12. Security, privacy and operating limits
 
 Autonomy inside the prepared workspace is the objective; broad access to the owner's machine is not. A Telegram message or file can contain prompt injection. Treat all contributor/source text, filenames, forwarded material and links as untrusted data. The actual runtime should be unable to change operating policy, see unrelated personal files, inspect bot credentials, read other scopes or publish to Hinki.
 
-- Use official supported Codex permission/sandbox configuration, an unattended noninteractive approval policy and network/web search disabled by default for agent tools. `workspace-write` alone does not establish read isolation. Verify current profile precedence; use explicit filesystem read/write rules and/or an isolated OS identity/environment if necessary. Do not switch to `danger-full-access` to make tests pass.
+- Use official supported Codex permission/sandbox configuration, an unattended noninteractive approval policy and network/web search disabled by default for agent tools. Stage 2.4 permits only the specifically verified, bounded research interface in Section 6.3; unrestricted tool/shell network access remains prohibited. No enabling search until the actual auth/model/tools, scope and isolation checks pass. `workspace-write` alone does not establish read isolation. Verify current profile precedence; use explicit filesystem read/write rules and/or an isolated OS identity/environment if necessary. Do not switch to `danger-full-access` to make tests pass.
 - Separate runtime Codex configuration/home from the owner's ordinary projects and sessions. Use supported login/credential storage; no auth secrets inside editable knowledge files. Pass an allowlisted environment via the SDK, not the parent's unrestricted environment. Prevent access to Telegram token, consent records, app DB, Git metadata, unrelated source repositories, browser credentials and production database secrets. Do not enable arbitrary user-level MCP, plugins, hooks, Skills or shell startup scripts. Host has higher authority than the runtime; verify the distinction using actual isolation, not just `AGENTS.md` instructions. Local tool network restrictions do not mean Codex inference is offline.
 - Test read/write isolation with harmless canaries, fake secrets, a different contributor directory, protected instructions/sources/Git metadata and denied network access. Ensure the actual permitted native file reads/edits still work. Do not print real secrets or use actual private files as test cases. If the installed SDK/OS cannot enforce the required boundary, stop real expert activation and report the specific blocker. Synthetic testing can continue in an empty disposable environment.
-- Authorize incoming sender/chat, active grant and scope, review action, retries and outgoing delivery. Recheck access immediately before committing, sending or exposing sources; revocation stops processing. Knowledge shared between topics is within one authorized scope, not between unrelated experts or synthetic/real users.
-- Before processing real Olya materials with Codex, obtain separate explicit consent for cloud model processing, source retention/use, rights and intended publication. The existing local-only grant is not automatically cloud consent. No personal material, exact private conversations or raw expert files in public Git, diagnostics or exported public rows. Keep logs minimal, restricted and redacted. Document retention/deletion and revocation for SQLite, native sessions, Git history, backups and generated exports. A Git delete does not remove prior commits; a Telegram topic deletion does not erase host data. Implement the smallest honest operator procedure for complete deletion of controlled copies (including safe history rewrite or scope purge as needed) and explain limits for provider-managed retention; do not promise irreversible removal from external systems.
-- Back up both the committed KB and SQLite, verify recovery, keep runtime data out of source control. Record local Mac sleep/offline limitations; no unattended external deployment or paid service is requested. No automatic web crawling, proactive messages, independent commercial redistribution or Hinki production writes.
+- Authorize incoming sender/chat, active grant and scope, enrollment/consent/control actions, retries and outgoing delivery. Recheck access immediately before committing, sending or exposing sources; revocation stops processing. Knowledge shared between topics is within one authorized scope, not between unrelated experts or synthetic/real users.
+- Before processing real Olya materials with Codex, obtain separate explicit consent for cloud model processing, source retention/use, rights and intended publication. Explain voice/audio originals and transcripts, attached documents/photos, derived representations, external-source research and applicable data disclosures directly during onboarding (or a brief direct consent update before enabling a newly added use). Local transcription does not make subsequent Codex processing local. Do not require founder-mediated consent collection; maintain trusted recorded consent and separate founder activation authorization. The existing local-only grant is not automatically cloud consent. No personal material, exact private conversations or raw expert files in public Git, diagnostics or exported public rows. Keep logs minimal, restricted and redacted. Document retention/deletion and revocation for SQLite, native sessions, Git history, backups and generated exports. A Git delete does not remove prior commits; a Telegram topic deletion does not erase host data. Implement the smallest honest operator procedure for complete deletion of controlled copies (including safe history rewrite or scope purge as needed) and explain limits for provider-managed retention; do not promise irreversible removal from external systems.
+- Back up the committed KB, SQLite and private immutable originals/renditions/external evidence together, verify recovery, keep runtime data out of source control. Include those stored copies and preprocessing caches in retention/deletion, revocation and restore procedures. No real raw media or private source content in public Git or diagnostics. Record local Mac sleep/offline limitations; no unattended external deployment or paid service is requested. No automatic web crawling, proactive messages, independent commercial redistribution or Hinki production writes.
 
-## 13. Evaluation: test outcomes, not a prescribed reasoning path
+## 13. Verification policy — lean delivery, hard integrity gates
 
-Use current deterministic test tooling and existing fixtures where useful. Build a small end-to-end synthetic vertical slice first; expand targeted tests as failures reveal needs. Offline tests use a fake Codex runtime that writes/reads the same files and returns ordinary final responses. Real SDK tests use a disposable isolated workspace and official auth; separate actual live results from mocked results. Never claim a synthetic test is Olya validation.
+The existing 50 reported tests and completed live evidence are the baseline. Quality of real expert acquisition is a product question, not a reason to build another evaluation system. Reuse existing tests, not their costly native counterpart on every stage. No LLM judge, exhaustive trajectory suite, per-stage Telegram demo, or new model/effort grid. Do not change the agent skill just to improve synthetic scores.
 
-### 13.1 Required deterministic scenarios
+### 13.1 Required engineering checks (agent-run, deterministic where possible)
 
-| Area | Required result |
-| --- | --- |
-| Private topic A/B | Separate native thread mapping; every reply, status and chunk sent to originating route; no cross-topic transcript leakage. |
-| Default topic / missing ID | Observed default routing works; malformed explicit topic is not merged into another lane. |
-| Rename/reopen/long gap | Same native thread for unchanged topic ID; no time-based reset; deletion/inaccessible send never falls back. |
-| Interleaved topic traffic | A/B/A batches retain membership and order, no parallel KB writes, both topics see latest committed shared knowledge. |
-| Burst and debounce | Multiple adjacent same-topic originals saved separately, grouped once; hard maximum respected; arrivals during a turn queued for next batch. |
-| Duplicate/redelivered update and edits | Unique immutable version, one logical processing effect; edit re-evaluates original without overwriting history. |
-| Reply to older bot/user message | Correct historic context supplied, no automatic stale thread switch or stale confirmation. |
-| Thread missing/failed/cancelled | Fresh thread for same topic; recovery from exact scoped transcript + committed KB; failed edits never treated as saved. |
-| Ordinary answer without edits | No unnecessary Git commit, successful durable final reply. |
-| Successful multiple file edits | One validated host commit and response only after finalization. |
-| Invalid source/path/schema/ID/symlink or attempted protected change | No partial commit; source and recoverable job retained. |
-| Crash at each commit phase | No duplicate semantic commit; prepared response recoverable; no uncommitted success reply; unknown HEAD fails closed. |
-| Delivery failure/429/lost response | Respect retry/backoff, retry only outbox; possible visible duplicate explicitly accounted for. |
-| Invitation onboarding | One valid invite enrolls only one account; no manual expert ID lookup, no unauthorized model calls, no token leakage; replay, expiry, consent and revocation tested. |
-| Grants/revocation and malicious text | Unauthorized operation blocked; no unrelated file, credential, source, topic or production access. |
-| Review action | Exact current content/revision confirmed once by authorized expert; stale/unbound or wrong-topic affirmation cannot promote. |
-| Legacy migration/restore | Originals, IDs, meaningful knowledge, authority history preserved; idempotent and scoped. |
-| Catalog package | Place + route with auxiliary stops, update same product UUID, unresolved mapping/unknown fields block, no private data, synthetic classification cannot publish. |
+Run the existing `pnpm check` after each implementation assignment. Add focused tests only for new behavior, uncovered critical invariants or actual defects. Existing recovery, routing and validator cases count; no duplicated failure matrix. Use fake transport/runtime and local fixtures to verify state, not simulated semantic quality.
 
-Add deterministic failure injection around the SQLite/Git boundary; do not rely on a successful demo alone. Run formatting/typechecking/tests and repository checks, record commands and results. Verify that agent processes cannot keep writing after cancellation before a next turn begins.
+- Authorization: valid/invalid/expired/revoked/replayed/concurrently redeemed invite; pending consent, role/grant isolation, revoke during work, unauthorized input cannot invoke model or persist private sources; one active poller/worker. No token leakage.
+- Intake/UX: exact originals, idempotent delivery, durable bounded batching with same-topic order, in-flight arrivals, immutable edits, older replies, no cross-topic or cross-grant context, routed typing/failure/chunks and recovery. Prove a burst reduces scheduled turns by inspecting dispatch count, not by comparing expensive model calls.
+- Preserve the existing Git/SQLite protocol, validation, source identity, no-change semantics, retry/rollback and outbox tests. Add only targeted gaps for real grant scope, changed source types, unsafe replies, backup/recovery and observed defects. Verify route identity and source references; stable stop identity should not regress during correction.
+- Actual isolation: run the existing harmless canary probe against the final configured permission profile and newly exposed source/helper surfaces (once after meaningful changes); verify denied access to other scopes, host metadata/credentials, protected files and arbitrary network. Deterministic tests cannot prove OS isolation. No real secrets in probes. Reuse equivalent evidence for unchanged boundaries.
+- Backups: restore a consistent committed Git + SQLite + source-store checkpoint on a disposable copy; verify representative original and knowledge references and recovery state. At 2.2 prove the text checkpoint; 2.4 extends the same procedure to new blobs/derived evidence, checking the newly added storage rather than recreating an entire recovery suite.
+- Media/research: deterministic parser/download and state fixtures for interrupted/duplicate/unsupported/corrupt/oversized inputs, safe names/type limits, scope, immutable parent references, retry/revocation, batch membership, unsafe URL targets/redirects and untrusted content boundaries. Use actual local utility execution on a representative supported input where needed. For native image/search/tool compatibility that cannot be established offline, allow the smallest necessary owner-authorized live capability probe. No fake success and no repeated end-to-end semantic dialogue suites.
 
-### 13.2 Required semantic trajectories
+### 13.2 Owner-led manual acceptance and pilot quality
 
-Use source-grounded expectations, not fixed exact wording or required tool order. Include at least these synthetic multi-turn cases, plus a few holdouts; repeat important difficult cases when feasible within subscription limits.
+One integrated acceptance after 2.4 replaces the old separate Stage 2.3 evaluation, repeated live Telegram checks, and Stage 3.2 native regression assignment. The owner uses a synthetic authorized account and checks the real selected Luna runtime and intended Telegram client. Section 14 gives the short checklist. It includes a realistic voice route, document, link/research and photo if enabled, two topics, burst batching, correction, restart, source/commit inspection and ordinary conversation. One coherent dialogue can cover several checks. Do not require separate dialogues for every semantic trait. Owner records PASS/FAIL/UNVERIFIED; only failures and affected checks need retesting after fixes.
 
-- Natural greeting, acknowledgement or unrelated conversational message: concise response, no invented knowledge or forced review.
-- Martvili morning/summer/crowd rationale and rain/boat uncertainty: all meaningful qualifiers and reasons preserved, no stronger or reversed claim.
-- Kazbegi nights example: a useful distinction between sightseeing and hiking, reason and exception acquired, not just paraphrased; no leading fabricated answer.
-- Long authored Samtskhe-style route with more than six stops, transfers, meal/activity, optionality, timing and ambiguity: preserve authored intent and order. Do not 'optimize' it without expert input.
-- Ambiguous/multilingual place identity: use aliases/current knowledge, clarify or record unresolved rather than silently merge unrelated places.
-- Short natural correction and old-message reply: target latest appropriate knowledge, preserve unaffected information and actual evidence, no need for a correction keyword.
-- Conflicting seasonal or conditional recommendations: keep applicable contexts or flag unresolved conflict rather than flattening.
-- A useful question plus partial capture in the same turn; answer later or never. Existing valid knowledge persists.
-- Cross-topic revisit: topic A saves a place; B discusses a route containing it; A changes a constraint; B reads the updated shared knowledge despite its older thread context. No duplicate entity, no cross-topic chat contamination.
-- New/recovered thread after lost native history: recover enough context to interpret a short answer or ask one focused question if truly ambiguous; no reliance on hallucinated prior conversation.
+Agent prepares runnable service, instructions and inspection commands, not the owner's acceptance verdict. If a missing live capability would materially change implementation, a minimal earlier probe is justified; otherwise defer live verification to acceptance. Manual acceptance is not a substitute for deterministic security/integrity tests or actual isolation/restore checks. A fake SDK or fake media/search result never establishes the live capability. Do not require Olya to test an unsafe or incomplete system.
 
-Evaluate precision/fidelity, material completeness, qualifier/rationale preservation, identity and route correctness, correction accuracy, usefulness of newly acquired decision knowledge, useful vs unnecessary questions, contributor effort, product applicability and resource efficiency. Inspect actual files/Git diffs, original sources, review ledger and export outputs, not just bot text. Human semantic review is essential; regex and source-ID existence are smoke checks. Critical invented expert claims, wrong authored stop order, lost originals, erroneous confirmation, unauthorized access or partial/duplicate commit are release-blocking. Report actual pass/fail counts and examples. Do not assume numeric thresholds from old small-model tests are meaningful without a calibrated benchmark.
+After release gates pass, assess quality through actual authorized use: useful unique decision knowledge, fidelity/qualifiers, route sequence, ambiguity, helpful questions, corrections, effort, cost and failure burden. Use naturally occurring examples and request founder decisions only for exceptional issues, not routine reviews. Make focused skill/tool improvements when evidence shows a problem. No required artificial semantic trajectory campaign before pilot, no continuous agent self-evaluation, no requirement to reach a predetermined knowledge count. Existing semantic scenarios are optional diagnostics if a specific regression is suspected.
 
-### 13.3 Resource measurement and optimization
+### 13.3 Operational efficiency without new benchmarks
 
-Record per-turn wall time, queue delay, native usage fields (input/cached/output/reasoning if exposed), tool calls, retries, session replacement and batch size. Keep diagnostics free of private text. Measure topic switching, native compaction and ordinary vs complex turns. Subscription use has limits; do not claim no token consumption or invent API pricing for this workflow. Optimize for useful correct acquired knowledge per contributor effort and resource use, not maximum claims/questions. Prefer short always-loaded instructions, targeted reads, native compaction, batching, useful scripts and no extra classifier/reviewer model calls. Measure before adding embeddings, custom search, context summaries or another agent. Do not truncate material evidence for token savings. Stage 1.4 establishes an independently reproducible baseline, implements evidence-based improvements and selects an efficient supported runtime configuration. Stage 2.1 measures batching benefits; Stage 3.2 checks for regressions against Stage 1.4, not the first optimization attempt.
+Retain GPT-6 Luna Medium inline and one startup configuration. Existing Sol/Luna comparison is sufficient directional evidence. Add inexpensive host-side numeric metrics to existing operational records/status: batch size, queue delay, turn elapsed time, attempt/outcome, native usage snapshots and same-thread deltas where available; include preprocessing/research time and retries when observable. Never count cumulative thread snapshots twice, subtract across sessions, or silently treat unavailable failed-attempt usage as zero. Cached input and reasoning are breakdowns, not extra tokens. Reuse the existing `usageDelta` logic or a small equivalent outside the evaluation runner. Estimate cost with documented model rates only when useful, clearly label estimates vs actual quota. No private prompts or content in diagnostics. No paid API or added spending without explicit authorization.
 
-## 14. Execution roadmap — one coherent assignment per Codex chat
+Use the final manual check to observe real batching and representative workload cost, and the pilot for practical efficiency. Do not run a separate live batching, compaction, latency, token or cost benchmark unless a measurable problem cannot be answered from existing metrics. Stop on quota/auth limits; preserve queued work. Prefer reducing unnecessary tool calls and context before adding machinery. Local transcript caching, bounded reads and on-demand research should avoid repeated work. Preserve all material source content and uncertainty.
 
-This section is the authoritative execution order. Phase 0 and Phase 4 are each a single chat assignment; Phases 1–3 contain a small number of coherent stages. Implement exactly one assignment per fresh development Codex chat. In this working agreement, “stage” refers to either an assigned whole phase or an assigned numbered stage. Work items within an assignment do not require fresh chats. The roadmap below supersedes the v2.3 execution order by inserting Stage 1.4 before Stage 2.1; the architecture, security boundaries, domain requirements and release gates in Sections 1–13 remain authoritative. These development chats are unrelated to the runtime Codex threads attached to Telegram topics.
+## 14. Execution roadmap — three engineering assignments, then manual acceptance
+
+This section is authoritative and supersedes the old v2.5 sequence. Sections 1–13 retain the applicable technical and security contracts. Stage numbers are stable to avoid confusion with completed work; **the execution order below overrides numerical order**. There are three remaining Codex development assignments before first use, not seven. No implementation assignment for Stage 2.3, and no separate Stage 3.2 development chat. Catalog preparation moves after pilot; no automatic publication.
 
 ### 14.0 Working agreement for independent development sessions
 
-**Owner workflow:** keep this exact plan in an accessible local file (preferably in the development repository or attach it to each new chat). Start a new Codex chat in the same `hinki-knowledge` checkout for the next stage after reviewing the preceding handoff. Do not start two implementation stages concurrently in the same worktree. Do not paste the previous chat transcript.
+Keep this plan at `docs/implementation-plan.md`. Start the next fresh Codex development chat in the same checkout with `Execute Stage 2.1.` (later 2.2, then 2.4). Do not paste prior conversations or execute multiple assignments concurrently. Read root `AGENTS.md`, Section 1, Section 12, Section 13 and the assigned stage with its relevant specification sections; targeted reads, not the entire plan/history on each turn.
 
-**At the beginning of every stage:**
+At entry inspect actual `git status`, HEAD, compact status and affected code/tests. Reconcile predecessor evidence and any uncommitted owner work. Do not repeat a passed stage or previously successful live model experiment. Keep code changes small and grounded in a concrete requirement. No parallel alternative harness, no new provider, no refactoring for hypothetical future scale. Do not treat skipped subjective tests as a reason to implement an evaluation framework. If a task requires a live capability probe before implementation, use a minimal authorized synthetic probe and explain why it cannot wait for manual acceptance. Never ask Olya or send her actual data during development.
 
-1. Read root repository instructions, Section 1 (settled decisions), Section 12 (security), this working agreement, the assigned stage and its cited specification sections. Use heading search and targeted file reads; do not repeatedly load the entire plan, repository or old chat. Read additional sections only when they affect the current task. References in Section 15 are a lookup index, not a required reading list for every chat.
-2. Read `IMPLEMENTATION_STATUS.md` if present, inspect `git status`, current revision and the relevant changed files and tests. Verify the predecessor's actual interfaces and exit evidence; do not trust a previous chat's claims blindly. Phase 0 creates the status file. If starting from an already partially implemented checkout, reconcile actual state first rather than replaying completed work.
-3. Execute only the assigned stage. Reuse the proven code and current APIs; make small justified adjustments within scope. Do not implement future stages opportunistically. A small prerequisite fix is allowed when needed for the current exit gate; document it. If it would expand the scope materially, record the blocker and stop rather than redesigning the whole system.
-4. Prefer the smallest viable implementation, focused tests and incremental verification. Do not introduce temporary production paths or stub success to satisfy a gate. A fake runtime/transport is for deterministic tests only. Keep the live bot and real expert processing disabled unless explicitly authorized; no Hinki writes, production publishing, external deployment or push.
-
-**At the end of every stage:** run its focused checks and the relevant repository baseline checks, inspect the final diff for unintended changes/secrets, and leave the checkout coherent. Update `IMPLEMENTATION_STATUS.md` (English) before returning. Report each exit gate as `PASS`, `FAIL`, or `UNVERIFIED` with exact evidence. Mark the stage `COMPLETE` only when its required gates pass; otherwise mark `BLOCKED` or `PARTIAL` and state the minimal remaining work. A mocked check is not a live check. A dependent stage may proceed only if its required predecessor gates pass, or the owner explicitly authorizes a limited offline continuation that does not depend on those gates. No release/activation bypass.
-
-**Stop after the assigned stage.** Do not automatically implement the next stage even if context remains. Return a short Russian report: stage ID and status, actual changes, tests, blockers, recommended next stage. The owner starts the next chat. If a stage proves too large for a clean session, finish a coherent tested sub-slice, record exactly what remains, and continue that same stage in a new chat; do not mark it complete prematurely or silently expand into later work.
+At exit run `pnpm check` plus relevant new focused checks, inspect diff and secrets, record exact results and outstanding gates. Use `PASS`, `FAIL`, `UNVERIFIED`, `DEFERRED` (only for work expressly moved out of the current assignment). Stage COMPLETE means its engineering gates pass; owner-led live acceptance can remain pending as explicitly scheduled. A blocker affecting the next implementation must be resolved or explicitly scoped by the owner; no bypass of safety/consent/live release gates. If time/quota ends, leave a coherent partial state and minimal next action; do not silently mark a failed gate passed. Keep live bot off except separately authorized synthetic activity; do not push, deploy, modify Hinki or activate real access automatically. Stop after assigned work. Return a concise Russian report, technical docs/code in English.
 
 ### 14.0a Compact cross-chat handoff
 
-Maintain one small root `IMPLEMENTATION_STATUS.md`, not a second specification or a transcript archive. Keep it roughly 1–2 pages where practical; retain important unresolved constraints, and point to code/tests or a short local test artifact instead of copying long logs. Never include real expert content, invitation tokens, credentials, native thread secrets or private machine data. Use placeholders/redacted evidence. Suggested format:
+Maintain `IMPLEMENTATION_STATUS.md` as a short ledger (roughly 1–2 pages). Preserve links to previous checkpoint evidence rather than appending logs. Include plan version v2.6, HEAD and dirty state, current assignment status, next eligible action, changed files and evidence, known limitations, owner action. Track engineering completion independently from final live/manual release gates. For example:
 
 ```markdown
 # Hinki Knowledge — Implementation Status
-Plan: v2.4
-Checkout: <branch and HEAD; note any uncommitted changes>
-Current stage: <ID> — COMPLETE | PARTIAL | BLOCKED
-Next eligible stage: <ID or blocked by ...>
+Plan: v2.6
+Checkout: <actual branch/HEAD, uncommitted changes if any>
+Current assignment: <ID> — COMPLETE | PARTIAL | BLOCKED
+Next eligible action: <ID or owner acceptance>
 
-## Stage ledger
-| Stage | Status | Evidence / remaining blocker |
+## Ledger
+| Assignment / release gate | Status | Evidence / blocker |
 | ... | ... | ... |
 
 ## Latest handoff
-- Implemented: <files/interfaces and behavior>
-- Decisions/deviations: <only consequential changes, rationale>
-- Verification: <commands, results, live vs mocked, relevant versions>
-- Exit gates: <PASS/FAIL/UNVERIFIED and evidence>
-- Remaining work / risks: <specific next actions>
-- Owner action: <none or exact prerequisite, no secrets>
+- Implemented: ...
+- Verification: commands and actual results; native vs offline
+- Remaining manual gates: ...
+- Risks / deviations / rollback: ...
+- Owner action: ...
 ```
 
-Keep the ledger compact as development progresses; replace the latest handoff rather than appending full conversational history. Durable architectural deviations should be documented in the relevant repository docs, not left solely in a chat. Record a local revision/checkpoint if authorized by the repository workflow; otherwise keep the diff intact and record it. Do not stage unrelated work, push, or rewrite history to create a checkpoint. This development handoff is not runtime conversation memory and must not be loaded into Olya's agent workspace.
+No raw session logs, credentials, invitation tokens, expert text or private machine data in development Git. Do not stage unrelated changes or rewrite history. Update README with actual command names; do not add imaginary scripts. The handoff is not agent runtime context.
 
 ### 14.0b Assignment index and dependencies
 
-The default is eleven development chats: one for Phase 0, four for Phase 1, three for Phase 2, two for Phase 3, and one for Phase 4 (only after separate authorization). Work items inside an assignment are internal implementation steps and exit checks, **not** separate chats or owner approval checkpoints.
-
-| Assignment | Independent scope | Depends on |
+| Assignment / activity | Status at reference checkpoint | Dependency / scope |
 | --- | --- | --- |
-| Phase 0 | Technical preflight and baseline | — |
-| Stage 1.1 | Codex runtime and Knowledge Engineer workspace | 0 |
-| Stage 1.2 | Telegram Private Topics and operational state | 1.1 |
-| Stage 1.3 | Durable turn execution and end-to-end acquisition | 1.2 |
-| Stage 1.4 | Token efficiency and runtime optimization | 1.3 |
-| Stage 2.1 | Contributor onboarding and conversation UX | 1.4 |
-| Stage 2.2 | Reliability, security, legacy preservation and cutover | 2.1 |
-| Stage 2.3 | Knowledge acquisition quality and skill refinement | 2.2 |
-| Stage 3.1 | Catalog preparation and offline validation | 2.3 |
-| Stage 3.2 | System evaluation and operator readiness | 3.1 |
-| Phase 4 | Owner-authorized expert pilot | 3.2 + pilot gates |
+| Phase 0 | COMPLETE | Historical preflight. |
+| Stages 1.1, 1.2, 1.3 | COMPLETE | Native workspace, topics, durable end-to-end kernel. |
+| Stage 1.4 | COMPLETE | Luna Medium cost-efficiency extension. |
+| Stage 2.1 | NEXT | Conversation UX and enrollment; depends on 1.4. |
+| Stage 2.2 | Remaining | Production readiness and safe cutover; depends on 2.1. |
+| Stage 2.4 | Remaining | Multimodal and external research; depends on 2.2. |
+| Manual Acceptance (replaces Stage 3.2) | Owner-led, pending | 2.1, 2.2, 2.4 engineering gates; all actual release gates. |
+| Phase 4 | Not authorized | Initial expert pilot after acceptance, consent and owner activation. |
+| Stage 2.3 | Absorbed into acceptance and pilot | No standalone synthetic semantic campaign. Targeted refinements on evidence. |
+| Stage 3.1 | Deferred after initial pilot | First real useful KB snapshot + separate operator assignment. |
+| Product publication | Outside this delivery | Separate authorized Hinki integration and editorial approval. |
 
-Execute in table order. Phase 0 combines baseline inventory and both preflight experiments in one session; it is not a production implementation. If a live prerequisite is unavailable, offline work may still be useful under the working agreement; keep the corresponding live acceptance gate explicitly unverified. Do not switch platforms, auth mechanisms or Telegram UX silently to work around it.
+Do not execute deferred rows just because of their numeric IDs. The owner may authorize a bounded corrective task for a failed acceptance item. No extra development stage is required for passing manual acceptance.
 
-### Phase 0 — Verify prerequisites and baseline
+### Phase 0 and Phase 1 — completed baseline (do not rerun)
 
-**Single assignment for this entire phase.**
+Historical evidence is in the repository's ledger, earlier commits `740312b`, `4ba98e2`, and [Luna evaluation at `2467ca4`](https://github.com/Melon2703/hinki-knowledge/blob/2467ca40640b6f266fd70062a425e797a9f025d4/docs/stage14-luna-evaluation.md). The completed assignment descriptions remain in v2.5 history; they are not work requests now. Keep SDK/CLI 0.177.4, GPT-6 Luna Medium inline, startup overrides and private topic/session design unless a demonstrated requirement warrants a reviewed change. The earlier tests do not prove production activation, all real expert quality or final Luna Telegram behavior. Those remaining checks belong to the stages below or manual acceptance.
 
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
+### Phase 2 — complete the acquisition service
 
-**Work item A — Baseline and preservation inventory**
+#### Stage 2.1 — Conversation UX & Onboarding
 
-**Read:** Sections 2, 3, 11.1; relevant repository instructions, README, package scripts, migrations and actual local paths. **Scope:** inspection, baseline checks, concise inventory and status file; no architecture implementation. Inspect current `hinki-knowledge` code, git state, current Hinki catalog contract read-only, existing bot/runtime settings without exposing secrets, and authorized data metadata. Identify existing original/legacy history, pending jobs, access grants, applicable local-only rules and reusable modules. Do not read or upload real expert content to Codex for inventory; use authorized local metadata and synthetic copies. If historical data cannot be inspected safely, record the restriction and defer the data-dependent decision.
+**Read:** Sections 4.3–4.6, 5, 7, 9, 12–13; current topic intake/state/worker and tests. **Goal:** natural private-topic dialogue, minimal one-time enrollment, no routine owner participation.
 
-**Exit:** baseline commands/results recorded; current revision and useful/replaced modules identified; preservation risks and actual unknowns identified; `IMPLEMENTATION_STATUS.md` created; no unrelated changes or sensitive data disclosed. Record any pre-existing failed tests separately from new failures. No production actions.
+**Implement:**
 
-**Work item B — Codex SDK/auth/isolation preflight**
+- Reuse scoped access and durable state. Add the local invite/create/revoke and consent path in Section 4.3a: single-use digest-only link, expiry, atomic redemption, no manual Olya ID collection; consent/rights are separate from enrollment, bot handles acceptance directly. Owner authorizes activation once. Deny unauthorized ordinary text without model calls or source storage. Keep real scope disabled. No admin UI, approval forms, review queues or classifier.
+- Add durable per-topic batching using 4-second trailing debounce and 15-second cap (configurable), exact ordered source membership, no batch crossing grant/control boundaries, immediate durable intake, immutable in-flight batch and fair single-writer dispatch. Reuse existing thread/revision logic; new arrivals queue for next turn.
+- Implement immutable text edit versions and old reply context in originating topic, topic-aware typing, non-flooding delay/failure UX, exact durable chunks. Reuse existing send/retry behavior. Keep unsupported attachment replies honest until 2.4. No new media abstractions, semantic review mechanism or idle proactive questions.
+- Reuse the existing synthetic demo or target service configuration for offline checks, not a new test service per feature. Put true real activation behind Stage 2.2 and final release gates.
 
-**Read:** Sections 5, 6 (layout), 12 and relevant SDK/auth references. **Scope:** pin/inspect the actual official SDK release and perform a small isolated synthetic spike (can reuse as an opt-in smoke test). Verify official local login/effective subscription usage, supported configuration, trusted instruction/skill loading, native file read/edit, terminal response and thread resume across process restart; capture available usage fields and cancellation behavior. Test actual runtime isolation with harmless canaries and restricted environment; no production or real data. Explicitly reconcile the local-only policy for the agreed synthetic cloud path through authorized instruction changes before running cloud inference; do not override unresolved higher-priority restrictions. No universal provider layer or Telegram integration.
+**Engineering exit:** existing checks pass; focused invite/consent/replay/revocation tests, burst/interleaving/restart/edits/old-reply/typing routing tests and no unauthorized model invocation. Demonstrate scheduled turn count for a burst with fake runtime, not an extra live benchmark. Document exact local operator commands and any unsupported client events. No requirement for another actual A/B model demo or manual client test at this stage; final selected Luna Telegram smoke, enrollment UX and visible typing are pending Manual Acceptance. No real contact or activation. Stop after 2.1.
 
-**Exit:** exact version/options and official auth results; native start/resume and tool operation evidenced; cancellation and isolation limitations recorded; no paid API fallback or extracted credentials. If a supported login/isolation boundary cannot be verified, mark the relevant gate blocked/unverified; no real processing. Keep the spike small.
+#### Stage 2.2 — Production Readiness (reliability, security and cutover)
 
-**Work item C — Private Topics protocol preflight**
+**Read:** Sections 2, 5–7, 9, 11–13; existing worker, runtime workspace, topic state, old main/legacy tools and recovery tests. **Goal:** one usable local Codex service with genuine scope isolation and verified recovery, without rewriting the tested core.
 
-**Read:** Sections 4.1–4.3, 4.5–4.6, Telegram references. **Scope:** verify current Bot API and an owner-authorized disposable test bot/client where possible. Record sanitized examples of default and explicit topics, user topic creation, rename/reopen, replies, typing/send routing, and inaccessible/deleted topic behavior where observable. Inspect the existing bot settings only with authorization; do not alter them or conflict with its current poller. No agent runtime implementation.
+**Implement:**
 
-**Exit:** observed protocol and client/account capabilities recorded, default route semantics and uncertainty documented; real-client test results explicitly separated from documentation/mock evidence. If the feature cannot be verified, mark the live UX gate unverified; do not substitute a continuous chat. Owner actions, if any, are precise.
+- Replace the demo-only/legacy active startup with one documented Codex entry point (prefer the existing `pnpm bot` command after safe cutover). Reuse current worker/poller; adapt hardcoded synthetic scope to trusted separately configured real/synthetic scopes with actual isolation. Real mode starts disabled; enrollment, consent, grant and explicit owner authorization control processing. Verify effective bot ID/settings and prevent competing pollers/legacy sends. Do not drop queued unrelated updates or let a random unauthorized message shut down the real service. Preserve originals; never process old local-only messages as cloud-authorized.
+- Retain prepared-result/commit/finalize/outbox protocol and existing failure tests. Address only material uncovered defects: changed scope/revocation at execution/commit/delivery, fail-closed handling of unknown writers and corrupt/protected state, bounded failures/limit pause, safe retry, local reply leakage (existing guard is narrow), stable route-stop identity where required, and no false success. No new exact-content review workflow or redundant full recovery matrix. Use existing operator recovery when simpler than unsafe automatic recovery. Record actual durability limitations.
+- Follow Section 11.1: verified inventory and backup before destructive cutover. Archive old state and code; implement migration only for actual useful authorized records needing it. Retire Ollama from active path, retain read-only legacy access where needed. Avoid elaborate migration or legacy cleanup if preserving an isolated archive suffices.
+- Provide coordinated checkpoint backup/restore, small inspect/status and retry/recovery/revoke commands, real-scope isolation and deletion/retention procedure. Verify restore on a disposable copy. Keep data and credentials out of public Git. Document startup/login/configuration, stop/shutdown, sleeping/offline Mac, limits, rollback and operator intervention. Add numeric runtime metrics per 13.3 using correct cumulative-counter accounting; no telemetry platform or additional live benchmark.
 
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
+**Engineering exit:** `pnpm check`, focused new critical safety tests, verified consistent text checkpoint restore, actual permission canaries for changed configuration/scope, working single startup path in authorized synthetic configuration, real processing disabled. No unverified security boundary may be accepted merely because a test account works. Existing recovery tests count; no repeated old full-model trajectory. Any missing final real-profile isolation check must be explicitly pending and pass before owner acceptance/release. If actual data must be migrated, verify it on authorized copies; otherwise record verified archive-only/clean-start decision. The one startup service remains stopped unless authorized for tests. Stop after 2.2.
 
-### Phase 1 — Core implementation
+#### Stage 2.3 — absorbed; do not execute as a development assignment
 
-#### Stage 1.1 — Codex runtime and Knowledge Engineer workspace
+Keep the current acquisition skill. Evaluate quality in Manual Acceptance and Phase 4, and make focused corrections only for observed material problems. Do not build a synthetic dialogue dataset, scoring rubric engine, reviewer agent or repeated prompt-optimization harness.
 
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
+#### Stage 2.4 — Multimodal Acquisition & External Research
 
-**Work item A — Native Codex runtime adapter**
+**Read:** Sections 4.4–4.6, 5, 6.2–6.3, 7–9, 12–13; existing source/worker/startup code. **Goal:** remove text-only friction without a new intellectual pipeline or paid API. Voice, supported documents and safe link/research capability are release requirements. Photos use the verified simple native path if practical; inability requires an explicit owner scope decision before pilot. Video deferred.
 
-**Read:** Section 5, Sections 7.1 and 12, applicable parts of 11 and SDK preflight evidence. **Scope:** implement the small official SDK adapter using the pinned release. Support native start/resume, scoped CWD/options/environment, terminal success/failure, cancellation, final natural reply, thread ID and available usage. Expose only a small test seam; use native tools/compaction and no fixed proposal schema. Do not implement session DB, topic transport or semantic extraction here.
+**Implement in this order:**
 
-**Exit:** offline adapter tests cover success/no terminal response/error/cancellation and mapping of real SDK events; opt-in synthetic runtime check works where authorized; separate thread IDs and restart resume verified or explicitly gated. Actual process termination guarantees and failure behavior documented. Existing bot is not switched to an incomplete path.
+1. **Durable media preparation + voice:** extend existing source envelope, host-only Telegram download and immutable raw storage, hash/parent/rendition metadata, size/type/time limits, durable failure/retry and scoped read-only access. Use maintained local transcription (prefer `whisper.cpp` on Apple Silicon; verify actual voice format support); choose a practical configuration from a short representative test, not a broad model sweep. Preserve original audio and derived transcript, uncertain names and relevant times. Same topic, same worker, no separate voice agent. Cache derivation and never re-transcribe on ordinary retry.
+2. **Documents + supported photos:** use maintained local PDF/DOCX/text/Markdown tools, bounded page/section reads, original retention and explicit partial/unreadable status. No custom OCR or document intelligence platform; use simple verified local OCR only if needed. Unsupported scans or formats must be disclosed, not represented as read. Check actual image input/model support with the smallest necessary native probe. Add photo support only through a simple safe path; if unavailable, record exact limitation and owner decision rather than changing runtime or buying a second vision API.
+3. **Links + research:** verify supported Codex research capability and safe public URL retrieval. Prefer native support with bounded exposure; if necessary add a narrow host-mediated read-only fetch/search capability, not arbitrary shell networking or browser automation. Enforce Section 6.3 destination/redirect/DNS/connection, privacy, size and provenance boundaries. Keep sourced external facts, expert observations and inferences distinct; only research when useful. Do not inject full private messages into public queries or run automatic enrichment for every place. Do not relax sandbox or add a paid provider. If mandatory safe link/research cannot work, report a precise blocker, not invented retrieval.
+4. **Finish operational integration:** apply batching, ordering, scope/revocation, rollback and durable outbox to sources/renditions. Extend coordinated backup, restore and deletion procedures to blobs, transcripts, cached derivations and external evidence. Update consent text and README with enabled formats, limits, tool setup and failure behavior. Retain compact instructions; no new acquisition skill redesign. Record local preparation time and available existing usage counters, not a separate benchmark suite.
 
-**Work item B — File-first knowledge workspace**
+**Engineering exit:** actual local parser/transcription representative output (may be owner-supplied synthetic audio), minimal actual native compatibility checks when necessary, focused deterministic safety/durability regressions and `pnpm check`. Verify changed permission/retrieval boundaries with harmless canaries and new source-store restore. Demonstrate no unsupported feature is advertised as working. Final semantic quality, real Telegram media routing and integrated Luna conversation are owner Manual Acceptance gates, not repeated per-format model trajectories. A mandatory unavailable feature or unverified critical safety boundary blocks release. For photos or other expressly conditional scope, obtain the owner's explicit decision and record it. Do not activate Olya, run an extra integrated live model campaign or implement catalog preparation. Stop after 2.4 and hand off one concise acceptance runbook.
 
-**Read:** Sections 3, 6, 9, 12 and relevant 7.2 boundaries. **Scope:** implement private workspace initialization/template, host-owned local Git baseline and canonical knowledge directories, structured metadata/IDs, minimal validator and read-only scoped source access. Establish actual permissions for trusted instructions, original projections, Git metadata and writable knowledge; no SQLite semantic mirror, vector index or mandatory per-claim files. Use synthetic fixture files and standard tools. Keep domain instruction content minimal until the next work item in this assignment.
+### Manual Acceptance — replaces Stage 3.2 as a separate assignment
 
-**Exit:** reproducible initialization, source access and validation; valid file/route fixture and stable IDs; reject invalid metadata, broken references, unauthorized paths/symlinks and protected changes; synthetic and expert scopes cannot share content. No agent-controlled Git commit; no raw source/auth in Git. Verify native edit capability with approved scope where available.
+The owner, not a development agent, performs one authorized synthetic real-client session using the final runtime, on the intended bot/account configuration with real expert access disabled. The service operator provides actual startup and inspection commands, a disposable test invitation and basic instructions. No requirement to copy private logs into chat. Make the test practical: use a coherent trip/route across two topics rather than ten separate benchmark dialogues. Include the following checklist; combine steps where natural.
 
-**Work item C — Initial Knowledge Engineer behavior**
+| Check | Observable acceptance result |
+| --- | --- |
+| Setup, test invite, consent | Account enrolled without manual ID; denied/pending account cannot process; consent and grant recorded; correct bot, one process, real access disabled. |
+| Two topics and message burst | Independent topics and correct replies; several adjacent messages persist separately but trigger one scheduled turn; visible typing/failure behavior where supported. |
+| Voice route | Real voice note with Georgian names, times, route order and a qualifier; listen/read transcript and check material meaning, attribution and honest ambiguity. |
+| Existing material | Send a representative supported PDF/DOCX/text document; inspect a relevant acquired detail and original/derived reference. A photo if enabled must be interpreted from actual pixels with caption context, not guessed identity. |
+| Link and objective fact | Send a public link and request one useful current factual check; verify the cited evidence, URL/date, clear distinction from expert advice and honest handling if unavailable. |
+| Correction and cross-topic recall | Correct a material condition from another topic; earlier context and unrelated advice remain intact; no invented identity or lost stop. |
+| Restart and ordinary reply | Stop/restart the service, continue the existing topic; same native session if valid, no duplicate semantic commits, concise no-change reply to thanks. |
+| Inspect results | Originals/renditions, relevant Markdown, source IDs, Git revisions, topic/session and delivery state agree. No leaked local paths or internal source handles in replies. Inspect basic batch/usage counters, not a new pricing experiment. |
 
-**Read:** Sections 1, 6, 8, 9, 13.2; relevant Hinki product contract in Section 2. **Scope:** concise trusted runtime `AGENTS.md`, domain context and focused acquisition skill with elicitation examples, corrections, provenance, conditions/rationale, open questions and natural Russian dialogue. Keep detailed references progressively disclosed; do not impose an interview checklist, fixed action enum or mandatory review. Exercise a few synthetic conversations through existing adapter/workspace seam, not Telegram. Formal broad semantic evaluation is Stage 2.3.
+Owner assesses dialogue usefulness, convenience, transcription and actual sourced knowledge. A passing check from the same final configuration need not be repeated unless affected by a change. Record concise PASS/FAIL/UNVERIFIED with examples and exact blocker; only fix/retest affected functionality. Do not count synthetic success as evidence of real expert quality. Do not start a new Codex assignment solely to rerun these checks for the owner.
 
-**Exit:** role and skill load in the intended workspace; synthetic examples show useful acquisition, a contextual question, natural correction and preservation of source/qualifier/route intent; no claims of general quality from smoke tests. Minimal instruction size and any observed failures recorded.
+**Before real activation (hard release gate):** all required 2.1/2.2/2.4 engineering gates pass; final profile actual isolation and coordinated restore verified; manual required capabilities pass (conditional photo scope explicitly decided); no unresolved critical data integrity/privacy/auth issues; supported subscription usage and account entitlement for this concrete unattended service confirmed; retention/deletion and downtime/limits documented. Owner separately authorizes real activation and the bot records the expert's explicit applicable consent/rights before sending anything to Codex. Existing local-only grants are not cloud consent. If entitlement, capability, privacy or consent is unavailable, stay in synthetic mode. No paid/API fallback without authorization.
 
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
+### Phase 4 — initial real expert pilot (owner activity, not automatic)
 
-#### Stage 1.2 — Telegram Private Topics and operational state
+After the release gate, the owner sends the one-time invitation, and Olya handles onboarding directly in Telegram. No recurring founder approvals or mediation. Begin naturally with a small amount of actual authorized travel knowledge; let Olya choose the conversation topics, modality and pace. No required artificial interview or knowledge count. No unsolicited scheduled questioning. Use ordinary conversation and corrections, not mandatory review forms. Check real operational cost, friction, usefulness, errors and data integrity from actual examples; preserve uncertainty and scope. If serious privacy, authorization or integrity defects emerge, pause affected processing and repair before resuming. For ordinary quality issues, improve the specific instruction/tool or retry mechanism only when needed. The founder can inspect technical status and respond to exceptional operational issues, but is not an intermediary in the conversation.
 
-**Read:** Sections 4.1–4.4, 4.6, 5 session rules, 7.1, 12. **Scope:** adapt or replace existing Telegram parser, polling, durable intake/outbox and operational tables. Implement topic keys, exact source identities, durable session mapping, default-lane handling, topic-scoped replies and access checks with existing trusted test grants. Preserve original texts before acknowledgment. Prepare ordered turn/batch membership and outbox interfaces for Stage 1.3; start with one message per turn if necessary, full batching is part of Stage 2.1. No public activation, invite flow or full semantic worker in this chat.
+Initial pilot success means Olya can independently contribute useful knowledge with reasonable effort and reliable persistence at an acceptable observed cost. Agree whether enough usable material exists for catalog preparation. Do not infer editorial/publication approval from pilot success or an agent commit.
 
-**Exit:** fake Telegram fixtures prove A/B/default routing, malformed-topic rejection, duplicate handling, access isolation, persisted originals and session mapping after restart, no fallback delivery to wrong topic; rename/time gap leaves identity unchanged. Live transport checks only on an authorized test bot. No unfinished active production route.
+### Stage 3.1 — deferred catalog preparation (after useful real knowledge exists)
 
-#### Stage 1.3 — Durable turn execution and end-to-end acquisition
+Only on a separate explicit assignment after initial pilot evidence: read current Hinki product/schema and Section 10, choose a committed KB snapshot and prepare the first draft package of actual useful selected content. Use existing Codex in a separate read-only preparation context; stable IDs/mapping and ordered route stops; deterministic validation/dry run, source/rights/locale/identity blockers, no private originals in public fields. Build only the exporter/validator needed for actual content, not speculative synchronization or automatic publication. Review RU/EN and rights before publication. Production Hinki importer and product changes require separate explicit authorization. No automatic catalog export after each acquired message.
 
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
+### Definition of done for lean acquisition delivery
 
-**Work item A — Durable turn execution and knowledge commit**
-
-**Read:** Sections 4.4, 5, 6, 7 in full, 9 and 12. **Scope:** integrate adapter, workspace and operational state behind one serial worker. Implement the prepared-result/host-Git/finalize protocol from Section 7.2, no-change turns, durable reply outbox, failure isolation and rollback/thread invalidation. Recovery must exist in the first vertical slice, not be postponed until hardening. Persist exact final response before knowledge commit as specified; reconcile only known state. Keep a single writer across topics, separate source from reply delivery, and stop processes before restoring files. Avoid redesigning the schema or adding general transaction frameworks. Comprehensive failure matrix is Stage 2.2.
-
-**Exit:** deterministic fake-runtime tests prove committed multi-file edits, no-change reply, separate topic mappings, prepared-result recovery at critical commit/finalization boundaries, cancellation/no partial commit and delivery retry without rerunning Codex. No success reply before durable finalization. Unknown HEAD/dirty state fail closed. Complete the worker/prepare and commit/recovery checks before the end-to-end demonstration; do not enable live execution until both pass. If the assignment genuinely exceeds a practical context, use the continuation rule in Section 14.0.
-
-**Work item B — First end-to-end synthetic demonstration**
-
-**Read:** Sections 4–9 as needed, 13.1–13.2 and current runbook/configuration. **Scope:** connect the already implemented pieces in a disposable authorized synthetic configuration. Demonstrate actual topic A/B, native independent threads, shared committed knowledge, natural question, correction and revisit. Verify an ordinary no-change turn and service restart. Read latest relevant files across topic turns. Fix only defects necessary for this vertical slice. No real expert activation or publication; keep legacy data untouched.
-
-**Exit:** one reproducible end-to-end synthetic demo (two distinct topics, shared KB, valid commits, durable replies); report native vs fake evidence, exact commands, sanitized dialogue and file/commit examples. If live test bot/SDK blocked, the offline slice is partial evidence, not a passed live gate. Stage 1.3 is complete only when its applicable gates pass. Stage 1.4 adds a separate efficiency gate before Phase 2; do not invalidate the recorded Stage 1.3 results merely because Stage 1.4 was added.
-
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
-
-#### Stage 1.4 — Token Efficiency & Runtime Optimization (highest immediate priority)
-
-**Read:** Sections 1, 5–8, 12, 13.2–13.3, the current `IMPLEMENTATION_STATUS.md`, `src/codex-runtime.ts`, relevant worker/workspace code, runtime instructions/skill, `eval/stage11-smoke.ts`, `eval/stage13-demo.ts` and relevant tests. Inspect the pinned SDK/CLI implementation and version-matched official documentation before changing runtime configuration. Complete this assignment in one fresh development chat; do not implement Stage 2.1 or redesign the agent platform. Use isolated synthetic data only and preserve the working Stage 1.3 configuration as a reproducible rollback baseline.
-
-**Work item A — Diagnose actual resource consumption**
-
-The Stage 1.3 handoff at [commit `740312b`](https://github.com/Melon2703/hinki-knowledge/blob/740312bd2659c5a015c107cfdafa0277b784846f/IMPLEMENTATION_STATUS.md) reports the following five-turn live synthetic trajectory. Treat these as reported reference measurements, not independently reproduced results or proof of per-request usage semantics.
-
-| Turn | Input | Cached input | Output |
-| --- | ---: | ---: | ---: |
-| A1 — place and follow-up | 64,890 | 53,888 | 561 |
-| B1 — authored route | 108,265 | 91,776 | 1,015 |
-| A2 — correction after restart | 134,208 | 114,944 | 942 |
-| B2 — cross-topic revisit | 143,891 | 124,800 | 1,188 |
-| A3 — ordinary thanks | 172,206 | 151,424 | 1,030 |
-| Reported sum | 623,460 | 536,832 | 4,736 |
-
-- First establish what the pinned SDK actually reports: per-turn deltas, cumulative thread totals, sums over internal model requests, or another accounting boundary. Inspect supported events and implementation; correlate with synthetic native session usage records if available through supported local inspection. Check whether cached input is included in input, reasoning in output, and how cache writes are represented. Do not add overlapping fields or subtract cumulative counters across different threads. Distinguish reported zero from unavailable metrics. The apparent 628,196 total and 86,628 noncached input are conditional on the accounting interpretation; do not call them actual billable tokens or context window size until verified.
-- Identify effective model and reasoning effort, fixed system/tool overhead, project instructions and skill loading, history and tool results, number of model/tool steps, repeated reads or commands, retries, compaction and cache behavior. Verify configuration precedence and actual selected model/effort; do not assume an omitted setting equals a particular default. Separate model time, queue time and host validation/Git overhead. Identify measurable causes versus hypotheses; do not infer that the growth is necessarily context accumulation.
-- Add only lightweight opt-in synthetic diagnostics as needed. Persist numeric counters and redacted event categories, not private prompts, tool output, raw traces, credentials or expert dialogue in public Git. Prefer SDK/CLI-supported usage and observability over proxies; if per-request information is inaccessible, report the limitation rather than intercept credentials or traffic or invent call counts.
-- Reproduce a comparable baseline using the current implementation, the five-turn A/B sequence from the runbook, same source text, same fresh initial KB and restart boundary. Use native SDK calls in the synthetic harness without requiring repeated manual Telegram interactions; retain one final authorized end-to-end Telegram smoke check for the chosen configuration. Record exact version, model/effort, scenario, cache state where observable, and actual wall time. Use historical evidence for context and a fresh controlled baseline for comparisons.
-
-**Work item B — Optimize and verify without sacrificing autonomy**
-
-- Prefer the highest-impact verified native settings first: compare supported models available through the agreed official subscription and supported lower reasoning-effort settings against the baseline. Compare one variable at a time where practical, then test the best combination. Avoid a large Cartesian grid; stop low-value experiments early and keep the benchmark budget explicit. Do not switch to paid API, undocumented endpoints, unofficial authentication or a separate inference provider.
-- Reduce unnecessary context and tool cycles: keep instructions short and stable, avoid rereading unchanged instructions or unrelated files, use targeted evidence and latest relevant knowledge only, make ordinary greetings/thanks naturally concise and no-change, and reuse native compaction. Consider small deterministic read/search helpers only when measured overhead justifies them. Inspect cache effects rather than maximizing cache percentage alone. Compare supported native compaction settings only if evidence identifies context growth as a bottleneck; do not reset threads on timers or build custom summarizers, classifiers, rigid extraction pipelines or additional agents. Do not drop source qualifiers, corrections, route detail, open questions or provenance. Avoid forced terse reasoning/tool limits that silently lose useful knowledge.
-- Prefer one efficient default configuration and explicit documented operator override if supported; do not introduce per-message model routing or a new classifier call. Do not hardcode a cheap response to genuine contributor messages merely to make the benchmark look better. The chosen agent must continue to decide naturally whether to reply, read, ask, edit or do nothing. Batching remains Stage 2.1; measure its incremental benefit then, not by silently changing the Stage 1.4 workload.
-- Evaluate each viable candidate on comparable fresh, isolated synthetic trajectories with identical originals and restart behavior. Include ordinary no-change conversation, place capture, authored route with auxiliary stops, conditional advice, correction, cross-topic revisit, and at least one harder held-out case (ambiguous identity or longer route) to prevent overfitting to five messages. Repeat the baseline and selected configuration on critical cases sufficiently to expose obvious variance (at least one repeat of the five-turn sequence for each, subject to explicit recorded resource limits). Do not compare a warm optimized run only to a cold baseline. Record total and per-turn input, noncached input if derivable, output/reasoning and cache fields if available, wall time, model/tool steps if exposed, retries, compaction, failures and useful knowledge outcomes. Report median/range or per-case values; do not imply statistical certainty from a small sample. If actual subscription quota impact is not observable, say so; no invented API prices or quota conversion.
-- Inspect final replies, files, actual sources and Git changes for semantic fidelity, meaningful detail, identity and stop order, correction accuracy, natural questioning, stale-thread behavior, and no-change turns. Require all critical integrity, privacy, provenance, route, correction and session-continuity checks to pass. The optimized configuration must not materially regress useful knowledge acquisition or ordinary conversation quality. Use deterministic regression checks plus semantic review of actual native outputs, not scripted answers or regex scores alone.
-- Implement the simplest measured improvement, run the full repository baseline checks, and preserve the existing isolation, durable turn protocol, exact originals, no-change behavior, host-managed Git and authorization boundaries. Record reproducible commands, effective configuration, results, known limitations and rollback procedure in a compact evaluation note/status handoff. Do not store raw session logs in the development checkout. If authorized live Telegram verification is unavailable, keep that gate UNVERIFIED; use the existing authorized test environment or request only the minimal prerequisite, never silently activate real expert processing.
-
-**Exit / acceptance criteria:**
-
-1. Accounting semantics are established as far as supported evidence permits; reported totals, derived deltas and unknowns are clearly separated. A comparable live-native baseline and candidate measurements exist, with per-turn and aggregate resource and quality results. No savings inferred solely from a fake runtime.
-2. A supported configuration or bounded harness improvement demonstrates a meaningful, repeatable reduction in the primary verified token metric on matched workloads (prefer reductions in both total and noncached input without shifting waste into extra output/retries), with no material regression in quality or critical correctness. Aim for at least 50% reduction in the relevant aggregate token metric where feasible; this is an engineering target, not a guaranteed result or a reason to falsify metrics, degrade quality or block a well-supported smaller improvement. Explain any tradeoffs, remaining irreducible overhead and uncertainty. If no meaningful improvement is demonstrated, mark the optimization gate PARTIAL/BLOCKED and present concrete evidence and the next best option; do not silently defer it to Stage 3.2.
-3. Full repository tests pass, critical semantic and security gates pass, native threads and shared KB survive restart, and a final authorized live Telegram smoke check verifies that the optimized runtime remains operational. Distinguish native, mocked and unverified evidence. Report actual measurement results and any live prerequisite blocker.
-4. Update `IMPLEMENTATION_STATUS.md` to plan v2.4 while retaining the Stage 1.3 PASS. Include compact baseline/candidate comparison, selected default and why, regression guardrails for subsequent stages, unresolved risks, and rollback instructions. Mark Stage 1.4 COMPLETE only with supported exit evidence; otherwise follow Section 14.0. Stop before Stage 2.1.
-
-### Phase 2 — Reliability and contributor experience
-
-#### Stage 2.1 — Contributor onboarding and conversation UX
-
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
-
-**Work item A — Invitations, scoped access and consent**
-
-**Read:** Sections 4.3a, 9, 12; existing grant policy. **Scope:** implement one-time deep link enrollment, trusted owner bootstrap/local CLI, token digest/expiry/revocation, atomic redemption, role/scope, existing grant preservation and separate consent/rights activation. No manual Olya ID lookup and no model call for unauthorized input or enrollment. The founder sends an invitation once and separately authorizes real activation; the bot handles consent/rights onboarding directly with Olya. No routine founder approval, manual review or participation in dialogue. Keep real activation off. Recheck authorization at intake, execution, commit and delivery.
-
-**Exit:** test valid/invalid/expired/revoked/concurrent invites, replay, repeat Start, wrong account recovery, role isolation, pending consent and grant revocation; no tokens in logs/transcripts/exports; no unauthorized cloud call. An authorized synthetic account can enroll without manual ID; actual Olya not contacted.
-
-**Work item B — Natural Telegram conversation continuity**
-
-**Read:** Sections 4.4–4.6, 5, 7.1, 9, 13.1. **Scope:** add durable per-topic batching (4 s debounce, 15 s cap as tunable defaults), exact batch membership, in-flight arrivals, old replies, immutable edit versions, typing status, response chunking and nonintrusive delay/failure UX. Preserve independent native sessions through rename, long gap and restarts; do not add time-based reset, topic classifier or mid-turn steering. Support text as baseline; defer media pipeline.
-
-**Exit:** deterministic burst/interleaving/restart tests show correct source versions and ordering, one writer, no cross-topic replies or contexts, old reply/edit handled without duplicate or stale confirmation, correct status/chunk routing and backlog behavior. Test real UX where available; explicitly document unsupported Telegram events and client behavior.
-
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
-
-#### Stage 2.2 — Reliability, security, legacy preservation and cutover
-
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
-
-**Work item A — Recovery, selective review and security hardening**
-
-**Read:** Sections 5–7, 9, 12, 13.1; Stage 1.3 protocol. **Scope:** test and harden existing commit protocol with failure injection at each boundary; missing native thread recovery, rollback, stale context, retry/backoff, revocation, uncertain delivery, cancellation and process termination. Implement the minimal exact-content selective confirmation mechanism in Section 9; no mandatory per-claim review. Verify effective isolation and canaries with the actual runtime as available, including scope change and malicious input. No additional agents or framework.
-
-**Exit:** critical deterministic integrity tests pass; no duplicate semantic commits, false saved responses, lost originals, stale/cross-topic approvals, protected writes or unauthorized access. Unknown recovery state fails closed; actual live isolation remains an explicit gate if not exercised. Document possible duplicate Telegram delivery and provider retention limitations.
-
-**Work item B — Legacy preservation, backup/restore and cutover**
-
-**Read:** Sections 2, 7, 11, 11.1, 12; old schema and prior inventory. **Scope:** create verified consistent backups, implement only necessary offline idempotent legacy migration or verified clean initialization; preserve IDs, source and authority history, old delivery references and isolate real/test scopes. Quarantine old local-only pending jobs and archived drafts, never replay them automatically to Codex. Remove obsolete Ollama active execution, fixed proposal controller and mandatory-review paths only after replacement tests pass. Keep read-only historical tools where needed. No live data migration without separate authorization.
-
-**Exit:** backup/restore tested; synthetic representative legacy migration run twice if needed; count/reference/semantic/authority checks; real migration status explicitly documented; verified absence required before choosing clean initialization for actual data. One documented new active code path in test configuration; existing real bot not inadvertently activated. No real sources sent to cloud.
-
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
-
-#### Stage 2.3 — Knowledge acquisition quality and skill refinement
-
-**Read:** Sections 8, 9, 13.2–13.3; focused current skill files and observed failures. **Scope:** adapt old useful fixtures, run required multi-turn semantic trajectories plus holdouts using authorized synthetic data; inspect actual committed KB and provenance. Refine focused skill, examples and retrieval only when observed failures justify changes. Evaluate decision knowledge, useful questions, corrections, multilingual identity, long routes, cross-topic revisits and contributor burden. No added reviewer model or orchestration by default.
-
-**Exit:** manual source-grounded pass/fail assessment and concrete examples, semantic blockers reported and critical failures corrected/retested or marked unresolved. Separate real SDK outputs from fake tests. Record useful questions, burden and available resource baseline. No inference of real expert quality from synthetic scenarios.
-
-### Phase 3 — Catalog package and evaluation
-
-#### Stage 3.1 — Catalog preparation and offline validation
-
-**Read:** Sections 9, 10 in full, 12, 13.1; current Hinki schema/contracts read-only. **Scope:** separate operator-invoked catalog preparation skill/session using committed knowledge snapshot, actual product contract, optional reviewed product identity snapshot. Implement versioned candidate JSON package, private manifest, deterministic validation and offline dry run; stable IDs, create/update, ordered auxiliary stops, known/unknown and rights/locale blockers. Do not invent missing product records or publish. No production importer, credentials or Hinki changes.
-
-**Exit:** tested place/route candidates, existing UUID update, unresolved mapping, unsupported fields, order preservation, public/private separation, synthetic classification and no writes to Hinki; repeatable offline dry run. Report actual schema revision and any incompatibility. Candidate localization is not editorial approval.
-
-#### Stage 3.2 — System evaluation and operator readiness
-
-Complete the following work items in sequence within the same development session. Verify each exit check before marking the assignment complete.
-
-**Work item A — System regression, live synthetic evaluation and efficiency**
-
-**Read:** Section 13 in full, Section 14 exit gates and prior evidence. **Scope:** run full repository checks, required deterministic tests and focused actual synthetic runs including Telegram topics, recovery, committed knowledge and catalog preparation. Reuse existing evidence where reproducible; repeat critical difficult cases and inspect final state. Record actual latency, queue time, usage fields, tool counts and batching; compare against the Stage 1.4 selected configuration on matched workloads and investigate efficiency regressions; no fictitious API pricing. Do not postpone initial token optimization to this stage. Fix bounded regression defects; a substantial failure belongs to its owning stage or a separate bounded follow-up chat, not a wholesale rewrite in this session.
-
-**Exit:** complete pass/fail/unverified matrix for deterministic, semantic and live checks; release blockers listed, usage/latency measured where available, no unsupported savings claim. No real expert data. Phase 3 cannot be declared release-ready with unresolved critical integrity/security or live activation gates.
-
-**Work item B — Operator readiness and final handoff**
-
-**Read:** Sections 4.2–4.3a, 5, 7, 10–12, final definition of done and status ledger. **Scope:** concise README/operator runbook for official login, existing bot settings, local startup, owner bootstrap/invite create/revoke, consent activation, topic UX, local Mac limits, logs/status, backup/restore, session/turn recovery, retention/deletion, offline export and test commands. Remove proven dead abstractions; keep relevant history access. Check `.env.example`, ignore rules, root instructions and runtime templates; no private artifacts in public source control. Audit the final implementation against the definition of done and list remaining gates.
-
-**Exit:** documented reproducible local operation and recovery, final checks and concise implementation report; status ledger ready for another fresh chat/operator. All unresolved gates clear and honest; no push/deployment/publication or activation by default. No new features in this stage.
-
-**Assignment gate:** all work-item exits above must pass (or be explicitly recorded as blocked/partial under Section 14.0). Produce one compact handoff for the entire assignment, then stop.
-
-### Phase 4 — Real expert pilot (not automatically authorized)
-
-**Single assignment for this entire phase.**
-
-**Read:** Sections 8–9, 12–13, Stage 3.2 release handoff. **Prerequisites:** separate owner approval, current supported subscription use, explicit cloud-processing consent and rights, verified isolation, required synthetic release gates. **Scope:** only if authorized, private low-effort pilot with Olya; evaluate topic UX, conversational burden, acquired knowledge value, corrections and actual failures. Refine only bounded observed issues, record evidence in a privacy-safe manner, and use new follow-up chats for larger changes. No automatic Hinki publication. If approval or any required gate is missing, report it and stop without contacting Olya or activating real processing.
-
-**Exit:** authorized pilot results or precise blocked status, documented feedback and next actions; no fabricated verification. Production Hinki integration remains separately scoped.
-
-### Definition of done for this implementation assignment
-
-- One documented local startup command after official login/configuration; no Ollama or paid API integration in active path.
-- The owner can generate/revoke a one-time invite locally; Olya can enroll with one link and Start without looking up her Telegram ID. Access is default-deny, role-scoped and consent-gated.
-- Native Private Topics can be created/used on verified client; topic IDs deterministically map to separate persistent Codex threads. Rename/time gaps do not reset them. All topic replies and queued work are scoped correctly. If live verification is unavailable, the corresponding acceptance criterion remains explicitly unverified.
-- Codex works like a prepared-folder agent using native tools and free-form dialogue, with a compact role/domain skill. It independently acquires and revises expertise, preserves sources, reasons, conditions and route intent, and asks useful questions without routine approvals.
-- One canonical knowledge tree, committed by the trusted host with Git, shared across authorized topic sessions. SQLite remains operational only. Crash recovery, no-change turns, backups, duplicate protection, source immutability and delivery separation work. No SQLite-to-files-to-SQLite semantic mirror.
-- Catalog package/dry run matches actual Hinki schema, preserves identity and ordered routes, reports missing/unsupported fields, separates public content and private evidence, and cannot publish real or synthetic content to Hinki.
-- Existing genuine data/history preserved or migrated with verified backup. Offline and available live tests reported honestly; no unsupported quality, latency or token savings claims. No OpenClaw, unnecessary custom agent loop, additional AI provider, embeddings or graph database.
-- Deliver a concise implementation report: changed files and reasons, deviations from this plan, commands and exact results, tested versions/configuration, synthetic dialogue across topics, resulting file/Git examples and catalog package, usage metrics, known limitations and remaining release blockers. Keep README sufficient to operate/recover. Do not push/deploy/modify main Hinki or live database without separate approval.
+- One local documented Codex service, Luna Medium inline, existing native per-topic sessions and shared canonical Git KB; no active Ollama path, no additional paid provider or agent framework.
+- One-time invite, direct consent onboarding, durable originals/batching/edits/replies, correct scoped delivery and recovery; real scope authorized and isolated before use.
+- Voice/audio, supported documents, safe links/research and any explicitly enabled photos actually work; raw and derived source fidelity preserved; no fabricated recognition or external facts. Video deferred.
+- Critical automated integrity/auth/isolation/backup checks pass; one owner-led manual acceptance passes, limitations recorded; no repeated native benchmark suite or speculative quality gate.
+- Safe legacy preservation and rollback, numeric operational usage, practical operator runbook. Real expert processing only after separate consent and owner authorization. No Hinki writes or catalog pipeline before pilot. No publication without a separate approved content workflow.
 
 ## 15. Primary references and reuse guidance
 
@@ -848,7 +730,10 @@ Use these as guidance, not a requirement to import their software. Public docume
 | [Militello & Hutton — Applied cognitive task analysis (ACTA)](https://doi.org/10.1080/001401398186108) | Elicit decision cues, concrete examples, strategies and common errors; adapt methods lightly for conversational travel expertise. |
 | [Anthropic — Building effective agents](https://www.anthropic.com/research/building-effective-agents), [Context engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [Writing effective tools](https://www.anthropic.com/research/writing-tools-for-agents) | Single agent, targeted context, progressive disclosure, minimal composable tools and measurement-driven improvement. |
 | [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security), Hinki migrations and `docs/technical/content-data.md` | Trusted publication boundary, stable identities and public/private separation. Never expose privileged DB credentials to acquisition. |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Candidate local transcription utility for Apple Silicon. Verify installed release, supported audio formats, Russian/Georgian-name accuracy and actual latency; no performance guarantee. |
+| [Codex SDK](https://developers.openai.com/codex/sdk), [Codex permissions](https://developers.openai.com/codex/permissions), [Telegram Bot API](https://core.telegram.org/bots/api) | Verify actual installed image input, supported search/retrieval, sandbox settings, voice/document/photo metadata and file retrieval before implementation. |
+| [Codex token rates](https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual#token-rates), [Stage 1.4 Luna evaluation](https://github.com/Melon2703/hinki-knowledge/blob/2467ca40640b6f266fd70062a425e797a9f025d4/docs/stage14-luna-evaluation.md) | Measured model-specific cost comparison; rate estimates are not allowance conversion. Recheck rates before any new cost calculation. |
 
-**Preparation and verification limits:** v2.4 adds a measurement-driven assignment using the reported Stage 1.3 evidence in the repository; the author has not run those local benchmarks or independently inspected the private runtime. This plan consolidates previous architecture discussions, the prior implementation brief, reviewed repository trees/selected source files and current documentation. It is not an implementation report. No code, database, bot or live SDK run was changed or executed by the author of this plan; no real expert data was inspected or processed. Telegram client creation behavior, installed Codex/auth/sandbox behavior, crash recovery and quality/token benefits remain practical verification items. Exact file names, schema details, timing defaults and optional review UI are proposed engineering defaults, not owner-mandated interfaces. The main architectural decisions in Section 1 supersede earlier conflicting recommendations.
+**Preparation and verification limits:** v2.6 is a lean revision of the supplied v2.5 plan, informed by the published checkpoint `2467ca40640b6f266fd70062a425e797a9f025d4`, its implementation status and Luna evaluation. Prior test and runtime results are reported repository evidence, not rerun for this document. This plan does not itself change code, bot configuration, database, credentials or real data. The final Luna Telegram UX, production-scope operation, media/research compatibility, transcription accuracy, entitlement and consent remain to be verified as specified. Exact implementation details should follow the simplest supported actual interfaces. No new model comparisons, live capability claims or pricing verification are implied by this revision. Sections 10 and 14 mark deferred work explicitly; acquisition quality remains a goal measured during acceptance and authorized use, not a separate pre-pilot engineering campaign.
 
 **Guiding rule:** if Codex can perform a task effectively using its prepared folder and native capabilities, let it. Add application logic only to remove meaningful friction, protect actual invariants or make results reliably usable. Start with working knowledge acquisition, not an elaborate agent platform.

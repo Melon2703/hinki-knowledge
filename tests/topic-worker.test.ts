@@ -15,6 +15,7 @@ import { TelegramError, privateTopicUpdate } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { withTopicWorker } from "../src/topic-worker.ts";
+import { backupTopics, restoreTopics, topicDatabaseName } from "../src/topic-checkpoint.ts";
 
 type WorkerOptions = Parameters<typeof withTopicWorker>[0];
 type Runtime = WorkerOptions["runtime"];
@@ -26,20 +27,20 @@ const signal = new AbortController().signal;
 const place = { id: "79b61a32-f10f-45cf-8db0-fa6dbb82e964", kind: "place", name: "Тихий сад" };
 const route = { id: "ce8535da-ed39-4a1a-ae06-bf820268133e", kind: "route", name: "Утро в саду" };
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, batching = { quietMs: 0, capMs: 0 }) {
   const directory = mkdtempSync(join(tmpdir(), "hinki-worker-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const workspace = initializeRuntimeWorkspace(join(directory, "runtime"), "synthetic");
   const git = knowledgeGit(workspace);
   const initial = git.head();
-  const path = join(workspace.host, "topics.sqlite");
+  const path = join(workspace.host, topicDatabaseName);
   let time = clock;
   let active = true;
   let state = open();
   t.after(() => state.close());
   function open() {
     return openTopicState(path, {
-      botId: 7, now: () => time,
+      botId: 7, batching, now: () => time,
       grantFor: (authorId) => active && authorId === 42
         ? { classification: "authorized-test", id: "fixture", from: clock - 5_000 } : undefined,
     });
@@ -59,10 +60,10 @@ function fixture(t: TestContext) {
     };
   }
   return {
-    workspace, git, sql, initial, update,
+    workspace, git, sql, initial, update, directory,
     get state() { return state; },
     revoke() { active = false; },
-    advance() { time += 60_000; },
+    advance(ms = 60_000) { time += ms; },
     reopen() { state.close(); state = open(); },
     enqueue(messageId: number, topicId: number, text: string) {
       const event = privateTopicUpdate(update(messageId, topicId, text));
@@ -461,4 +462,249 @@ test("no-change prepared recovery retains ordered chunks and records usage", asy
   assert.match(chunks[1], /^🌿/u);
   assert.equal(chunks.join(""), answer);
   assert.deepEqual(JSON.parse(String(f.sql("SELECT preparedJson FROM topic_execution")[0].preparedJson)).usage, usage);
+});
+
+test("a durable interleaved burst dispatches two turns for four originals and leaves in-flight arrivals for later", async (t) => {
+  const f = fixture(t, { quietMs: 4_000, capMs: 15_000 });
+  const first = f.enqueue(101, 11, "А1");
+  f.advance(1_000);
+  const other = f.enqueue(102, 22, "Б1");
+  f.advance(1_000);
+  const second = f.enqueue(103, 11, "А2");
+  f.advance(1_000);
+  const third = f.enqueue(104, 11, "А3");
+  assert.equal(f.sql("SELECT count(*) AS n FROM submissions")[0].n, 4);
+  f.reopen();
+
+  let messageId = 900;
+  const transport = { async replyToTopic() { return ++messageId; } };
+  const dispatched: string[][] = [];
+  await f.work({ async run() {
+    const messages = f.context().messages as { id: string }[];
+    dispatched.push(messages.map(({ id }) => id));
+    if (messages[0].id === first) {
+      f.enqueue(105, 11, "А4 во время ответа");
+      assert.deepEqual(f.state.turnInputs(first).map(({ source }) => source.id), [first, second, third]);
+    }
+    return { threadId: dispatched.length === 1 ? "batch-B" : "batch-A", reply: "Ответ", usage };
+  } }, async (worker) => {
+    f.advance(1_999);
+    assert.equal(await worker.runNext(signal), false);
+    f.advance(1);
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(await worker.deliverNext(transport, signal), true);
+    f.advance(1_999);
+    assert.equal(await worker.runNext(signal), false);
+    f.advance(1);
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(await worker.deliverNext(transport, signal), true);
+    assert.equal(await worker.runNext(signal), false);
+  });
+  assert.deepEqual(dispatched, [[other], [first, second, third]]);
+  assert.deepEqual(f.state.pendingTurns().map(({ id }) => id), ["tg-7-42-105"]);
+  f.reopen();
+  f.advance(4_000);
+  await f.work({ async run(_input, opts) {
+    assert.equal(opts?.threadId, "batch-A");
+    assert.deepEqual(f.context().messages.map(({ text }: { text: string }) => text), ["А4 во время ответа"]);
+    return { threadId: "batch-A", reply: "Ещё ответ", usage };
+  } }, (worker) => worker.runNext(signal));
+});
+
+test("editing links consecutive evidence versions and replies resolve an older delivered chunk within the topic", async (t) => {
+  const f = fixture(t);
+  const original = f.update(101, 11, "В парке тихо.");
+  f.enqueue(101, 11, original.message.text);
+  const delivered: { threadId: number | null; text: string; id: number }[] = [];
+  const long = "а".repeat(4094) + "🏔️" + " конец";
+  const transport = {
+    async replyToTopic(route: { threadId: number | null }, text: string) {
+      const id = 700 + delivered.length;
+      delivered.push({ ...route, text, id });
+      return id;
+    },
+  };
+  const histories: unknown[][] = [];
+  const revised = f.update(102, 11, "В парке тихо только утром.").message;
+  f.advance(1_000);
+  const edit = (updateId: number, text: string) => {
+    const parsed = privateTopicUpdate({ update_id: updateId, edited_message: {
+      ...original.message, text, edit_date: revised.date,
+    } });
+    assert.ok(parsed?.kind === "edit");
+    return f.state.accept(parsed);
+  };
+  const firstEdit = edit(102, revised.text);
+  const secondEdit = edit(103, "В парке тихо до полудня.");
+  assert.equal(edit(103, "Не перезаписывать правку"), undefined);
+
+  await f.work({ async run() {
+    histories.push(f.context().messages);
+    return { threadId: "edit-A", reply: histories.length === 1 ? long : "Понял.", usage };
+  } }, async (worker) => {
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await worker.runNext(signal), true);
+      while (await worker.deliverNext(transport, signal)) { /* Drain this topic. */ }
+    }
+  });
+  assert.deepEqual(delivered.slice(0, 2).map(({ text }) => text), ["а".repeat(4094), "🏔️ конец"]);
+  assert.equal(delivered.slice(0, 2).map(({ text }) => text).join(""), long);
+  assert.equal(delivered.every(({ threadId }) => threadId === 11), true);
+  const topicId = Number(f.sql("SELECT id FROM topics")[0].id);
+  function reply(messageId: number, threadId: number, isBot: boolean, text?: string, editDate?: number) {
+    const update = f.update(105, 11, "Уточнение");
+    const parsed = privateTopicUpdate({ ...update, message: {
+      ...update.message, reply_to_message: {
+        ...update.message, message_id: messageId, message_thread_id: threadId, text, edit_date: editDate,
+        from: isBot ? { id: 7, is_bot: true } : update.message.from,
+      },
+    } });
+    assert.ok(parsed?.kind === "message");
+    return f.state.linkedReply(topicId, parsed.replyTo);
+  }
+  assert.deepEqual(reply(701, 11, true), { text: "🏔️ конец", delivered: true, turnId: "tg-7-42-101", chunk: 1 });
+  assert.equal(reply(701, 22, true), undefined);
+  assert.deepEqual(reply(101, 11, false, revised.text, revised.date), {
+    id: firstEdit, text: revised.text, turnId: firstEdit,
+  });
+  assert.deepEqual(histories.slice(1).map(([message]) => {
+    const value = message as { id: string; edit: { previous: { id: string; text: string } } };
+    return [value.id, value.edit.previous.id, value.edit.previous.text];
+  }), [[firstEdit, "tg-7-42-101", original.message.text], [secondEdit, firstEdit, revised.text]]);
+});
+
+test("active processing refreshes typing, sends one delay then one terminal failure, and keeps the originating route", async (t) => {
+  const f = fixture(t);
+  f.enqueue(101, 11, "Синтетический материал");
+  const turns: number[] = [];
+  const typing: number[] = [];
+  const notices: { lane: number | null; text: string }[] = [];
+  const release = Promise.withResolvers<void>();
+  const transport = {
+    async typeInTopic(route: { threadId: number | null }) {
+      typing.push(route.threadId!);
+      if (typing.length >= 2 && notices.length) release.resolve();
+    },
+    async replyToTopic(route: { threadId: number | null }, text: string) {
+      notices.push({ lane: route.threadId, text });
+      if (typing.length >= 2) release.resolve();
+      return 800 + notices.length;
+    },
+  };
+  await f.work({ async run() {
+    turns.push(1);
+    if (turns.length === 1) await release.promise;
+    throw new CodexTurnError("failed", undefined, true);
+  } }, async (worker) => {
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await worker.runNext(signal), true);
+      f.advance();
+    }
+    assert.equal(await worker.runNext(signal), false);
+    assert.equal(await worker.deliverNext(transport, signal), false);
+  }, { statusTransport: transport, typingIntervalMs: 2, delayNoticeMs: 5 });
+  const typed = typing.length;
+  await delay(12);
+  assert.equal(typing.length, typed);
+  assert.ok(typing.length >= 4 && typing.every((lane) => lane === 11));
+  assert.deepEqual(notices.map(({ lane }) => lane), [11, 11]);
+  assert.match(notices[0].text, /ещё немного времени/);
+  assert.match(notices[1].text, /Не удалось обработать/);
+});
+
+test("unauthorized private text and pending invitation claim never invoke the topic runtime", async (t) => {
+  const f = fixture(t);
+  const invite = f.state.enrollment.create("disposable_hinki_bot");
+  const claimant = 43;
+  const unknown = (id: number, text: string) => {
+    const update = f.update(id, 11, text);
+    return { ...update, message: { ...update.message,
+      chat: { id: claimant, type: "private" }, from: { id: claimant, is_bot: false } } };
+  };
+  const stop = new AbortController();
+  const batches = [[unknown(201, "Материал без доступа"),
+    unknown(202, "/start " + new URL(invite.link).searchParams.get("start")),
+    unknown(203, "Материал после регистрации")]];
+  await f.work(unavailable, async (worker) => {
+    await pollTopicIntake({
+      async getUpdates() {
+        const batch = batches.shift();
+        if (!batch) stop.abort();
+        return batch ?? [];
+      },
+      async replyToTopic(route, text) {
+        assert.equal(route.chatId, claimant);
+        assert.match(text, /Доступ пока закрыт/);
+        return 204;
+      },
+    }, f.state, stop.signal);
+    assert.equal(await worker.runNext(signal), false);
+  });
+  assert.deepEqual(f.sql("SELECT id FROM submissions"), []);
+  assert.equal(f.state.enrollment.list()[0].status, "enrolled");
+});
+
+test("a text checkpoint restores Git, originals and deliveries with fresh native sessions", async (t) => {
+  const f = fixture(t);
+  const id = f.enqueue(201, 10, "Оригинал с пробелами.  ");
+  const doubledUsage = Object.fromEntries(Object.entries(usage).map(([key, value]) => [key, value * 2])) as typeof usage;
+  let attempts = 0;
+  await f.work({ async run(_input, request) {
+    if (++attempts === 1) {
+      f.document("places/quiet-garden.md", place, `Утром тихо. [source: ${id}]`);
+      return { threadId: "checkpoint-thread", reply: "Записал.", usage };
+    }
+    assert.equal(request?.threadId, "checkpoint-thread");
+    return { threadId: "checkpoint-thread", reply: "Сохранил уточнение.", usage: doubledUsage };
+  } }, async (worker) => {
+    assert.ok(await worker.runNext(signal));
+    assert.ok(await worker.deliverNext({ replyToTopic: async () => 301 }, signal));
+    f.enqueue(202, 10, "Уточнение");
+    assert.ok(await worker.runNext(signal));
+  });
+  assert.deepEqual(f.sql("SELECT usageDelta FROM topic_attempt_metrics ORDER BY rowid")
+    .map((row) => JSON.parse(String(row.usageDelta)).input_tokens), [12, 12]);
+
+  const checkpoint = join(f.directory, "checkpoint");
+  await backupTopics(f.workspace, checkpoint);
+  const restored = await restoreTopics(join(f.directory, "restored"), "synthetic", checkpoint);
+  assert.equal(knowledgeGit(restored).head(), f.git.head());
+  assert.equal(validateKnowledge(restored).records.size, 1);
+  const state = openTopicState(join(restored.host, topicDatabaseName), {
+    botId: 7, now: () => clock, grantFor: () => ({ classification: "authorized-test", from: clock - 5_000, id: "fixture" }),
+  });
+  const db = new DatabaseSync(join(restored.host, topicDatabaseName), { readOnly: true });
+  try {
+    assert.equal(state.turnInputs(id)[0].source.text, "Оригинал с пробелами.  ");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM native_sessions").get()?.n, 1);
+    assert.equal(db.prepare("SELECT currentSession FROM topics").get()?.currentSession, null);
+    assert.deepEqual(db.prepare("SELECT state, uncertain, messageId FROM topic_outbox ORDER BY rowid").all()
+      .map(({ state, uncertain, messageId }) => [state, uncertain, messageId]), [["sent", 0, 301], ["failed", 1, null]]);
+    await withTopicWorker({
+      workspace: restored, state, runtime: unavailable, authorId: 42, grantId: "fixture", runtimeKey: "sdk-fixture",
+    }, async (worker) => {
+      const sender = { async replyToTopic(route: { threadId: number | null }, body: string) {
+        assert.equal(route.threadId, 10);
+        assert.equal(body, "Сохранил уточнение.");
+        return 302;
+      } };
+      assert.equal(await worker.deliverNext(sender, signal), false);
+      assert.equal(worker.retryDelivery("tg-7-42-202"), true);
+      assert.equal(await worker.deliverNext(sender, signal), true);
+    });
+  } finally {
+    db.close();
+    state.close();
+  }
+});
+
+test("quota failure with verified writer shutdown pauses the worker and keeps the original", async (t) => {
+  const f = fixture(t);
+  const id = f.enqueue(201, 10, "Сохранённый оригинал");
+  await assert.rejects(f.work({ async run() { throw new CodexTurnError("Quota", undefined, true, true); } },
+    (worker) => worker.runNext(signal)), /quota is unavailable/);
+  assert.equal(f.state.turnInputs(id)[0].source.text, "Сохранённый оригинал");
+  assert.deepEqual(f.sql("SELECT outcome, usageSnapshot, usageDelta FROM topic_attempt_metrics"),
+    [{ outcome: "failed", usageSnapshot: null, usageDelta: null }]);
+  assert.equal(f.sql("SELECT count(*) AS n FROM topic_outbox")[0].n, 0);
 });

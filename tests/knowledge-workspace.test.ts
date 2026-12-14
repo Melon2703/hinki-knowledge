@@ -52,6 +52,10 @@ test("initializes separate private roots and Git, with exact scoped sources and 
   put("routes/morning.md", route);
   const first = validateKnowledge(workspace, baseline);
   assert.deepEqual(first.records.get(route.id)?.metadata, route);
+  put("routes/morning.md", { ...route, stops: route.stops.slice(1) });
+  assert.throws(() => validateKnowledge(workspace, first), /route stop identity/);
+  put("routes/morning.md", { ...route, stops: [{ ...route.stops[0], status: "retired" }, ...route.stops.slice(1)] });
+  assert.equal(validateKnowledge(workspace, first).records.size, 2);
   renameSync(join(workspace.knowledge, "places/view.md"), join(workspace.knowledge, "places/renamed.md"));
   put("places/renamed.md", { ...place, name: "Переименованная смотровая" });
   assert.equal(validateKnowledge(workspace, first).records.get(place.id)?.path, "places/renamed.md");

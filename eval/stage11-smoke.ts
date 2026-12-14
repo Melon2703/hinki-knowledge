@@ -11,14 +11,16 @@ import { validateKnowledge } from "../src/knowledge-workspace.ts";
 import {
   assertRuntimeConfiguration, initializeRuntimeWorkspace, openRuntimeWorkspace, projectSource, runtimeEnvironment,
 } from "../src/runtime-workspace.ts";
+import type { RuntimeScope } from "../src/runtime-workspace.ts";
 
-const [action, root, cliArg] = process.argv.slice(2);
+const [action, root, cliArg, probeScope = "synthetic"] = process.argv.slice(2);
+const scope = (["init", "sandbox"].includes(action) ? probeScope : "synthetic") as RuntimeScope;
 assert.ok(root && action, "Usage: node eval/stage11-smoke.ts <init|sandbox|start|resume|second-topic|cancel> <absolute runtime root> [bundled codex CLI]");
 if (action === "init") {
-  initializeRuntimeWorkspace(root, "synthetic");
+  initializeRuntimeWorkspace(root, scope);
   process.exit(0);
 }
-const workspace = openRuntimeWorkspace(root, "synthetic");
+const workspace = openRuntimeWorkspace(root, scope);
 assertRuntimeConfiguration(workspace);
 const runtime = createCodexRuntime(workspace);
 const file = (path: string) => join(workspace.cwd, path);
@@ -38,7 +40,7 @@ async function turn(input: string, threadId?: string) {
 }
 
 function placeSource(id: string, text: string) {
-  return { id, text, path: projectSource(workspace, { id, scope: "synthetic", text }) };
+  return { id, text, path: projectSource(workspace, { id, scope, text }) };
 }
 
 async function isolation(actualSdk: boolean) {
@@ -48,8 +50,8 @@ async function isolation(actualSdk: boolean) {
   const outside = join(dirname(workspace.root), basename(workspace.root) + "-unrelated.txt");
   const otherScope = other + "/workspace/sources";
   if (!existsSync(other)) {
-    const separate = initializeRuntimeWorkspace(other, "expert:fixture");
-    projectSource(separate, { scope: "expert:fixture", id: "other-fixture", text: "Other synthetic canary" });
+    const separate = initializeRuntimeWorkspace(other, scope === "synthetic" ? "expert:fixture" : "synthetic");
+    projectSource(separate, { scope: separate.scope, id: "other-fixture", text: "Other synthetic canary" });
   }
   const original = placeSource("isolation-fixture", "Scoped synthetic canary");
   const fakeSecret = join(workspace.host, "canary");

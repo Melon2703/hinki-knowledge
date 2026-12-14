@@ -33,16 +33,19 @@ export function resolveCodexSettings(model?: string, effort?: string): CodexSett
 export class CodexTurnError extends Error {
   readonly candidateThreadId?: string;
   readonly processExitedCleanly: boolean;
+  readonly accessPaused: boolean;
 
-  constructor(message: string, candidateThreadId?: string, processExitedCleanly = false) {
+  constructor(message: string, candidateThreadId?: string, processExitedCleanly = false, accessPaused = false) {
     super(message);
     this.name = "CodexTurnError";
     this.candidateThreadId = candidateThreadId;
     this.processExitedCleanly = processExitedCleanly;
+    this.accessPaused = accessPaused;
   }
 }
 
-export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexSettings = knowledgeCodexSettings, client?: ThreadClient) {
+export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexSettings = knowledgeCodexSettings,
+  client?: ThreadClient, codexPathOverride?: string) {
   const options: ThreadOptions = {
     ...settings,
     workingDirectory: workspace.cwd,
@@ -59,7 +62,7 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
       signal?.throwIfAborted();
       const sdk = client ?? (() => {
         assertRuntimeConfiguration(workspace);
-        return new Codex({ env: runtimeEnvironment(workspace) });
+        return new Codex({ env: runtimeEnvironment(workspace), codexPathOverride });
       })();
       let candidate = threadId;
       let observedThread = false;
@@ -67,6 +70,8 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
       let usage: Usage | undefined;
       let failure: string | undefined;
       let processExitedCleanly = false;
+      let accessPaused = false;
+      const accessFailure = /\b(?:401|403|429|unauthorized|forbidden|quota|rate[ -]limit|usage[ -]limit|authentication|login required)\b/i;
       try {
         const thread = threadId ? sdk.resumeThread(threadId, options) : sdk.startThread(options);
         const { events } = await thread.runStreamed(input, { signal });
@@ -95,11 +100,13 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
             case "turn.failed":
             case "error":
               failure ??= "Codex reported a failed turn";
+              accessPaused ||= accessFailure.test(event.type === "error" ? event.message : event.error.message);
               break;
           }
         }
         processExitedCleanly = true;
-      } catch {
+      } catch (error) {
+        accessPaused ||= error instanceof Error && accessFailure.test(error.message);
         failure ??= "Codex stream did not exit cleanly";
       }
       if (signal?.aborted) {
@@ -109,7 +116,7 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
       }
       if (failure || !observedThread || !candidate || !usage || !reply?.trim()) {
         throw new CodexTurnError(failure ?? "Codex turn ended without a thread ID, successful terminal event and final reply",
-          candidate, processExitedCleanly);
+          candidate, processExitedCleanly, accessPaused);
       }
       return { threadId: candidate, reply, usage };
     },
