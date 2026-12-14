@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
-import { CodexTurnError, createCodexRuntime } from "../src/codex-runtime.ts";
+import { CodexTurnError, createCodexRuntime, knowledgeCodexSettings, resolveCodexSettings } from "../src/codex-runtime.ts";
 import type { RuntimeWorkspace } from "../src/runtime-workspace.ts";
 
 const usage: Usage = {
@@ -14,7 +14,7 @@ const reply: ThreadEvent = {
 };
 const workspace = { cwd: "/private/synthetic/workspace" } as RuntimeWorkspace;
 
-function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>) {
+function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>, settings?: ReturnType<typeof resolveCodexSettings>) {
   const calls: { id?: string; options: ThreadOptions }[] = [];
   const thread = {
     async runStreamed(input: string, { signal }: { signal?: AbortSignal }) {
@@ -22,7 +22,7 @@ function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>) {
       return { events: read(signal) };
     },
   };
-  const runtime = createCodexRuntime(workspace, {
+  const runtime = createCodexRuntime(workspace, settings, {
     startThread(options) {
       calls.push({ options });
       return thread;
@@ -50,8 +50,22 @@ test("maps the pinned SDK stream and uses native start and resume with restricte
   assert.deepEqual(calls.map(({ id }) => id), [undefined, "native-a"]);
   assert.deepEqual(calls[0].options, {
     workingDirectory: workspace.cwd, skipGitRepoCheck: true, approvalPolicy: "never", webSearchMode: "disabled",
-    model: "gpt-6.2-sol", modelReasoningEffort: "medium",
+    ...knowledgeCodexSettings,
   });
+});
+
+test("validates operator settings and passes the same selected model and effort to start and resume", async () => {
+  assert.deepEqual(resolveCodexSettings(), knowledgeCodexSettings);
+  assert.throws(() => resolveCodexSettings("--model"), /Invalid Codex model/);
+  assert.throws(() => resolveCodexSettings(undefined, "auto"), /Invalid Codex model/);
+  const settings = resolveCodexSettings("gpt-6-luna", "low");
+  const { run, calls } = harness(emitting(started, reply, completed), settings);
+  await run();
+  await run({ threadId: "native-a" });
+  for (const { options } of calls) {
+    assert.equal(options.model, "gpt-6-luna");
+    assert.equal(options.modelReasoningEffort, "low");
+  }
 });
 
 test("rejects incomplete, failed and mismatched SDK turns and records the candidate identity", async () => {

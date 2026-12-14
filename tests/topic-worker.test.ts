@@ -365,6 +365,42 @@ test("dirty unowned knowledge and an unknown HEAD fail closed", async (t) => {
   assert.equal(f.state.pendingTurns().length, 1);
 });
 
+test("local paths in contributor replies cause rollback before commit or delivery", async (t) => {
+  for (const kind of ["Markdown path", "file URL", "workspace-relative path"]) {
+    await t.test(kind, async (t) => {
+      const f = fixture(t);
+      const original = "В этом саду утром меньше людей.";
+      const id = f.enqueue(781, 11, original);
+      const path = "places/quiet-garden.md";
+      const local = join(f.workspace.knowledge, path);
+      const unsafe = kind === "Markdown path" ? `Сохранил [запись](${local}).`
+        : kind === "file URL" ? `Сохранил <file://${local}>.` : `Сохранил knowledge/${path}.`;
+      await f.work({ async run() {
+        f.document(path, place, `Утром меньше людей. [source: ${id}]`);
+        return { threadId: "unsafe-reply", reply: unsafe, usage };
+      } }, (worker) => worker.runNext(signal));
+      assert.equal(f.git.head(), f.initial);
+      assert.equal(validateKnowledge(f.workspace).files.size, 0);
+      assert.deepEqual(f.sql("SELECT * FROM topic_outbox"), []);
+      assert.deepEqual(f.sql("SELECT * FROM native_sessions"), []);
+      assert.equal(f.state.turnInputs(id)[0].source.text, original);
+      assert.deepEqual(f.sql("SELECT status, feedback FROM topic_execution"), [{
+        status: "retry", feedback: "Reply to the contributor without local file paths or links.",
+      }]);
+
+      f.advance();
+      const exact = "Готово. [Публичная ссылка](https://example.org/places/garden)";
+      await f.work({ async run(_input, options) {
+        assert.equal(options?.threadId, undefined);
+        f.document(path, place, `Утром меньше людей. [source: ${id}]`);
+        return { threadId: "safe-reply", reply: exact, usage };
+      } }, (worker) => worker.runNext(signal));
+      assert.notEqual(f.git.head(), f.initial);
+      assert.deepEqual(f.sql("SELECT textJson FROM topic_outbox"), [{ textJson: JSON.stringify(exact) }]);
+    });
+  }
+});
+
 test("invalid linked edits and revocation leave no partial commit or success reply", async (t) => {
   const f = fixture(t);
   const id = f.enqueue(701, 11, "Материал для двух файлов");

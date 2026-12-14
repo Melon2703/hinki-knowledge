@@ -1,5 +1,5 @@
 import { Codex } from "@openai/codex-sdk";
-import type { ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
+import type { ModelReasoningEffort, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
 import { assertRuntimeConfiguration, runtimeEnvironment } from "./runtime-workspace.ts";
 import type { RuntimeWorkspace } from "./runtime-workspace.ts";
 
@@ -14,7 +14,21 @@ type ThreadClient = {
 
 export type CodexTurnResult = { threadId: string; reply: string; usage: Usage };
 export type CodexToolItem = "command_execution" | "file_change" | "mcp_tool_call" | "web_search";
-export const knowledgeCodexSettings = { model: "gpt-6.2-sol", modelReasoningEffort: "medium" } as const;
+export const knowledgeCodexSettings = { model: "gpt-6-luna", modelReasoningEffort: "medium" } as const;
+type CodexSettings = { model: string; modelReasoningEffort: ModelReasoningEffort };
+const reasoningEfforts: readonly ModelReasoningEffort[] = [
+  "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+];
+
+export function resolveCodexSettings(model?: string, effort?: string): CodexSettings {
+  const selectedModel = model ?? knowledgeCodexSettings.model;
+  const selectedEffort = effort ?? knowledgeCodexSettings.modelReasoningEffort;
+  const modelReasoningEffort = reasoningEfforts.find((value) => value === selectedEffort);
+  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(selectedModel) || !modelReasoningEffort) {
+    throw new Error("Invalid Codex model or reasoning effort.");
+  }
+  return { model: selectedModel, modelReasoningEffort };
+}
 
 export class CodexTurnError extends Error {
   readonly candidateThreadId?: string;
@@ -28,9 +42,9 @@ export class CodexTurnError extends Error {
   }
 }
 
-export function createCodexRuntime(workspace: RuntimeWorkspace, client?: ThreadClient) {
+export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexSettings = knowledgeCodexSettings, client?: ThreadClient) {
   const options: ThreadOptions = {
-    ...knowledgeCodexSettings,
+    ...settings,
     workingDirectory: workspace.cwd,
     skipGitRepoCheck: true,
     approvalPolicy: "never",

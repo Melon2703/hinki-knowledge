@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { createCodexRuntime, knowledgeCodexSettings } from "../src/codex-runtime.ts";
+import { createCodexRuntime, resolveCodexSettings } from "../src/codex-runtime.ts";
 import { initializeRuntimeWorkspace, openRuntimeWorkspace, runtimeEnvironment } from "../src/runtime-workspace.ts";
 import { isTelegramId, privateTopicUpdate, TelegramError, telegramClient } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
@@ -79,13 +79,14 @@ async function main() {
   }
   if (action === "recover-running" && argument !== "--writers-stopped") throw new Error("Verify all former writers have stopped before passing --writers-stopped.");
 
+  const settings = resolveCodexSettings(process.env.HINKI_CODEX_MODEL, process.env.HINKI_CODEX_REASONING_EFFORT);
+  const { model, modelReasoningEffort } = settings;
   const state = openTopicState(path, {
     botId, grantFor: (id) => id === authorId ? { id: grantId, from, classification: "authorized-test" } : undefined,
   });
   try {
-    const { model, modelReasoningEffort } = knowledgeCodexSettings;
     await withTopicWorker({
-      workspace, state, runtime: createCodexRuntime(workspace), authorId, grantId,
+      workspace, state, runtime: createCodexRuntime(workspace, settings), authorId, grantId,
       runtimeKey: `codex-sdk-0.177.4-${model}-${modelReasoningEffort}-${topicPromptVersion}-${context}-${from}`,
       inlineContext: context === "inline",
       interruptedWritersStopped: action === "recover-running",
@@ -150,7 +151,7 @@ async function main() {
 
 await main().catch((error: unknown) => {
   // Errors containing a Telegram request URL, original or candidate reply must not reach logs.
-  if (error instanceof Error && (/^(?:Usage: |Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Set the synthetic context mode|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
+  if (error instanceof Error && (/^(?:Usage: |Invalid Codex model|Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Set the synthetic context mode|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
     console.error(error.message);
   } else {
     console.error("Stage 1.3 command failed. Inspect only the disposable workspace and host state.");

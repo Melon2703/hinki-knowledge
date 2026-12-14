@@ -98,8 +98,12 @@ Set `HINKI_STAGE13_TEST_BOT_ID` to that bot's numeric ID,
 `HINKI_STAGE13_TEST_GRANT_FROM_MS` to the Unix time in milliseconds when the
 grant began. Set the cutoff before sending demo messages. Keep these settings
 fixed across restarts. The worker binds the database and Git checkpoint to
-this single test scope and to GPT-6.2 Sol at `medium`. Start a fresh runtime
-for this configuration when a previous demo database used the CLI defaults.
+this single test scope and to the chosen model, effort and context mode.
+The default is GPT-6 Luna at `medium`. Set `HINKI_CODEX_MODEL` and
+`HINKI_CODEX_REASONING_EFFORT` in the host environment to select one
+configuration at startup. The Sol rollback uses `gpt-6.2-sol` and `medium`.
+Use a matching checkpoint for recovery. To change configuration, stop the
+worker, preserve the previous runtime and use a fresh synthetic checkpoint.
 The demo defaults to inline context. Set `HINKI_STAGE13_TEST_CONTEXT=file` to
 use the protected file as the context entry point on a fresh synthetic
 checkpoint. Keep the mode fixed for the entire demo.
@@ -163,9 +167,9 @@ output contains counters and status only. Keep any captured output and
 native session files inside the private runtime.
 
 ```sh
-node eval/stage14-benchmark.ts first "$runtime" "$cli" gpt-6.2-sol medium file
-node eval/stage14-benchmark.ts resume "$runtime" "$cli" gpt-6.2-sol medium file
-node eval/stage14-benchmark.ts holdout "$runtime" "$cli" gpt-6.2-sol medium file
+node eval/stage14-benchmark.ts first "$runtime" "$cli" gpt-6.2-sol medium inline
+node eval/stage14-benchmark.ts resume "$runtime" "$cli" gpt-6.2-sol medium inline
+node eval/stage14-benchmark.ts holdout "$runtime" "$cli" gpt-6.2-sol medium inline
 ```
 
 The first two commands replay the five Stage 1.3 originals with a process
@@ -178,8 +182,9 @@ stops, the dry-weather detour, workshop availability, the independent bridge
 recommendation and the unresolved turn. Do not resume a failed sample as if it
 were a successful first attempt.
 
-The model and reasoning effort are fixed to GPT-6.2 Sol at `medium`.
-For the matched candidate, replace `file` with `inline` in all three commands.
+The example pins GPT-6.2 Sol at `medium` as the reference. Use the same model
+and effort arguments for all phases of a sample. For the context comparison,
+replace `inline` with `file` in all three commands.
 Both modes write the exact same protected metadata file and use the same
 instructions for source citations, Git and UUIDs. Inline mode also includes
 the file contents in the SDK input. Keep the mode fixed across the restart.
@@ -188,6 +193,10 @@ including the held-out route. Repeat the five core turns per mode in fresh
 workspaces, subject to the subscription limit. Stop on auth or quota errors.
 Check usage deltas, elapsed time, completed tool item categories, attempts and
 native continuity alongside the human review.
+
+For a model and effort comparison, use the final inline mode and an existing
+matched reference. The [Luna evaluation](docs/stage14-luna-evaluation.md)
+records the phase gates, results and cost calculation.
 
 The CLI's terminal usage is a thread snapshot. Add same-thread deltas across
 turns and keep cached input and reasoning as breakdowns of input and output.

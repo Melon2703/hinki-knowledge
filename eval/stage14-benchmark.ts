@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Usage } from "@openai/codex-sdk";
-import { createCodexRuntime, knowledgeCodexSettings } from "../src/codex-runtime.ts";
+import { createCodexRuntime, resolveCodexSettings } from "../src/codex-runtime.ts";
 import type { CodexToolItem } from "../src/codex-runtime.ts";
 import { openRuntimeWorkspace, readProjectedSource, runtimeEnvironment } from "../src/runtime-workspace.ts";
 import { privateTopicUpdate } from "../src/telegram.ts";
@@ -44,14 +44,13 @@ export function usageDelta(current: Usage, sameThreadPrevious?: Usage) {
 }
 
 async function main() {
-  const [phase, root, cli, modelArg = knowledgeCodexSettings.model,
-    effortArg = knowledgeCodexSettings.modelReasoningEffort, contextArg = "file"] = process.argv.slice(2);
+  const [phase, root, cli, modelArg, effortArg, contextArg = "file"] = process.argv.slice(2);
   const bounds = phase === "first" ? [0, 2] : phase === "resume" ? [2, 5] : phase === "holdout" ? [5, 6] : undefined;
-  const { model, modelReasoningEffort } = knowledgeCodexSettings;
-  if (!bounds || !root || !cli?.startsWith("/") || modelArg !== model || effortArg !== modelReasoningEffort
-    || !["file", "inline"].includes(contextArg)) {
-    throw new Error("Usage: node eval/stage14-benchmark.ts <first|resume|holdout> <runtime> <absolute pinned CLI> [gpt-6.2-sol medium [file|inline]]");
+  if (!bounds || !root || !cli?.startsWith("/") || !["file", "inline"].includes(contextArg)) {
+    throw new Error("Usage: node eval/stage14-benchmark.ts <first|resume|holdout> <runtime> <absolute pinned CLI> [model effort [file|inline]]");
   }
+  const settings = resolveCodexSettings(modelArg, effortArg);
+  const { model, modelReasoningEffort } = settings;
   const workspace = openRuntimeWorkspace(root, "synthetic");
   const env = runtimeEnvironment(workspace);
   const version = spawnSync(cli, ["--version"], { env, encoding: "utf8" });
@@ -66,7 +65,7 @@ async function main() {
   const authorId = 42;
   const grantId = "stage14-benchmark";
   const inlineContext = contextArg === "inline";
-  const runtimeKey = ["codex-sdk-0.177.4", modelArg, effortArg, contextArg, topicPromptVersion].join(":");
+  const runtimeKey = ["codex-sdk-0.177.4", model, modelReasoningEffort, contextArg, topicPromptVersion].join(":");
   const path = join(workspace.host, "stage14-benchmark.sqlite");
   const state = openTopicState(path, {
     botId, grantFor: (id) => id === authorId ? { id: grantId, from: date * 1000, classification: "authorized-test" } : undefined,
@@ -89,7 +88,7 @@ async function main() {
     console.log(JSON.stringify({ phase, version: "0.177.4", requestedModel: model,
       requestedEffort: modelReasoningEffort, context: contextArg, contextVersion: topicPromptVersion }));
 
-    const native = createCodexRuntime(workspace);
+    const native = createCodexRuntime(workspace, settings);
     const toolItems: Record<CodexToolItem, number> = { command_execution: 0, file_change: 0, mcp_tool_call: 0, web_search: 0 };
     let sdkMs = 0;
     const runtime = {
@@ -179,7 +178,7 @@ if (import.meta.main) {
   await main().catch((error: unknown) => {
     // Unexpected error messages can contain native output or contributor text.
     const message = error instanceof Error ? error.message : "";
-    if (/^(Usage:|The pinned|Use a fresh|Worker paused|The trajectory did not complete)/.test(message)) console.error(message);
+    if (/^(Usage:|Invalid Codex model|The pinned|Use a fresh|Worker paused|The trajectory did not complete)/.test(message)) console.error(message);
     else console.error("Stage 1.4 trajectory failed. Inspect only the synthetic workspace and host state.");
     process.exitCode = 1;
   });
