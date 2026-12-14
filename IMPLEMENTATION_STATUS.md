@@ -2,9 +2,9 @@
 
 Plan v2.3 · Stage 1.3 · 2026-12-14
 
-Checkout `main` at `37b02e1`, three commits ahead of `origin/main` at entry. Stage 1.3 changes are uncommitted.
+Checkout `main` at `37b02e1`, three commits ahead of `origin/main` at entry. The worker implementation was subsequently committed at `a182535`. The live demo guard and verification handoff are in the working tree.
 
-Current stage **PARTIAL**. Work item A and the offline demonstration passed. Work item B requires a live synthetic run. Continue Stage 1.3 before starting Stage 2.1.
+Current stage **COMPLETE**. Work item A and the live synthetic A/B verification passed. Stage 2.1 has not started.
 
 ## Stage ledger
 
@@ -23,7 +23,7 @@ Current stage **PARTIAL**. Work item A and the offline demonstration passed. Wor
 | 1.3 A. Recovery, cancellation, invalid edits and delivery | **PASS** | Injected exceptions after preparation and after Git commit recover across a SQLite reopen without rerunning the fake runtime. A changed prepared tree at base rolls back. Valid dirty content without a journal and an unrelated HEAD pause the writer. Fixtures cover a second writer, delayed writes during fake cancellation, a paused unverified shutdown, clean-session recovery with a same-topic transcript, a linked-file rejection, revocation before and after commit, and outbox-only retry after Telegram 429. |
 | 1.3 B. Offline synthetic trajectory and restart | **PASS** | Fake Telegram polling acknowledged five stored originals across A/B. The fixture closed and reopened SQLite after the first two replies. It observed two separate fake thread mappings, three Git commits, five delivered replies and two unchanged revisions. It covers a natural follow-up question, a correction and a cross-topic revisit using the committed file. |
 | 1.3 B. Disposable CLI isolation | **PASS** | `node eval/stage13-demo.ts init "$runtime"` and `node eval/stage11-smoke.ts sandbox "$runtime" "$cli"` on the host measured 3 allowed and 10 denied synthetic file/network checks with pinned CLI 0.177.4. The first attempt inside the managed shell failed with `sandbox_apply: Operation not permitted`. The host-shell run passed. This check involved no model inference or Telegram. |
-| 1.3 B. Live native SDK and Telegram A/B | **UNVERIFIED** | `node eval/stage13-demo.ts auth "$runtime" "$cli"` found the pinned CLI and exited 1 because the fresh isolated runtime lacked official ChatGPT login. No live authorization for a disposable test bot was provided in this stage. No Telegram connection or native model call was made. |
+| 1.3 B. Live native SDK and Telegram A/B | **PASS** | Official ChatGPT login verified using pinned SDK/CLI 0.177.4. The owner explicitly authorized temporary synthetic use of the same bot configured for the main service. Telegram identified that single bot by ID, confirmed Private Topics and user topic creation, and reported an empty queue and no webhook before startup. The live run used the Phase 0 test account and guarded polling. Five original messages and five replies completed with zero uncertain deliveries. A and B used distinct native threads and each thread resumed after the service process restarted. Three host commits and two no-change turns were verified. The synthetic service exited cleanly after the fifth reply. |
 
 ## Latest handoff
 
@@ -31,4 +31,16 @@ Current stage **PARTIAL**. Work item A and the offline demonstration passed. Wor
 - [Offline example](tests/topic-worker.test.ts) uses A's “В Тихом саду лучше утром, пока нет очереди” and a follow-up about a rain alternative. B records the place as a route stop. A corrects the queue to weekends and B revisits the weekend condition while the rain condition remains. Example paths are `places/quiet-garden.md` and `routes/garden-morning.md`. Boundary fixtures recover `Turn-ID: tg-7-42-201` for a two-file commit. These excerpts, IDs and token counts are synthetic fixture results.
 - [Demo runbook](README.md#stage-13-synthetic-topic-demo) documents a disposable service and recovery commands. A native abort or unclean SDK exit holds the running turn until the operator verifies prior writers have stopped. The deterministic cancellation test simulates verified writer shutdown. The previous Stage 1.1 native probe checked one actual command tree; active native cancellation through the Stage 1.3 service remains unverified. A crash during an outbox send holds only that lane as uncertain.
 - Baseline `pnpm check` passed with 29 tests before changes. Final `pnpm check` passed TypeScript and 41 tests on Node 24.3.0 and pnpm 11.20.0. `git diff --check` passed. No production entry point change, legacy migration, expert activation, publication or remote push took place.
-- To close Stage 1.3, obtain founder authorization for an enabled disposable bot and test account, complete official ChatGPT login in the fresh synthetic runtime, then run the five-turn A/B sequence from the demo runbook. Record the actual topic routes, native session continuity, Git evidence, delivery IDs, usage and sanitized dialogue. Preserve the legacy SQLite and review history. Real expert cloud processing remains separately consent- and founder-gated.
+- The live run used the commands documented in the demo runbook: `node eval/stage13-demo.ts auth "$runtime" "$cli"`, `node eval/stage13-demo.ts serve "$runtime" "$cli"` twice under the same grant, and `node eval/stage13-demo.ts inspect "$runtime"`. Host Git history and read-only SQLite inspection confirmed one delivery per turn, the expected lane on each result, exact SQLite originals matching all five source projections, and two native mappings across restart. The demo poller now stops on a batch outside the synthetic grant before acknowledging the batch. The separate-bot condition was superseded by the owner’s explicit authorization for this run. No real expert materials were processed.
+
+### Live synthetic evidence
+
+| Turn | Observed result | Host revision | Telegram reply ID | Input / cached input / output tokens |
+| --- | --- | --- | --- | --- |
+| A1 | Saved the morning and rain advice and asked how the contributor plans the walk after rain. | `8285f4d` | 54 | 64,890 / 53,888 / 561 |
+| B1 | Saved the authored sequence and asked which viewpoint the contributor meant. | `42d3423` | 57 | 108,265 / 91,776 / 1,015 |
+| A2 after restart | Scoped the queue to weekends and preserved the slippery clay trail after rain. | `146f799` | 60 | 134,208 / 114,944 / 942 |
+| B2 after restart | Used A's correction in the route answer. “В будни ради очереди торопиться не нужно.” It also retained the warning about rain. | `146f799` (no change) | 62 | 143,891 / 124,800 / 1,188 |
+| A3 after restart | Replied “Пожалуйста! Спасибо за уточнения 😊”. | `146f799` (no change) | 63 | 172,206 / 151,424 / 1,030 |
+
+The three commits form a single chain from `dceca70` and each carries the host turn trailer for its original. `places/tikhiy-sad.md` retains its UUID and cites the exact A1 and A2 originals. `routes/utro-v-sadu.md` cites B1 and keeps the ordered garden, bus transfer and unresolved viewpoint. Its garden stop references the existing place UUID. The host validator passed against the final files. Total usage was 623,460 input tokens including 536,832 cached, plus 4,736 output tokens. Reported reasoning and cache-write counts were zero. Final `pnpm check` passed TypeScript and all 41 tests.

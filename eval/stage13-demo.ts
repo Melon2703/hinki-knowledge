@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { createCodexRuntime } from "../src/codex-runtime.ts";
 import { initializeRuntimeWorkspace, openRuntimeWorkspace, runtimeEnvironment } from "../src/runtime-workspace.ts";
-import { isTelegramId, telegramClient } from "../src/telegram.ts";
+import { isTelegramId, privateTopicUpdate, TelegramError, telegramClient } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { withTopicWorker } from "../src/topic-worker.ts";
@@ -97,7 +97,21 @@ async function main() {
         }
       }
       try {
-        const tasks = [pollTopicIntake(telegram, state, signal), processQueue()].map(async (task) => {
+        const guardedTelegram = {
+          ...telegram,
+          async getUpdates(offset: number | undefined, timeout: number, pollingSignal: AbortSignal) {
+            const batch = await telegram.getUpdates(offset, timeout, pollingSignal);
+            for (const update of batch) {
+              const event = privateTopicUpdate(update);
+              if (!event || !state.access(event.authorId, event.chatId, event.date)) {
+                console.error("Synthetic polling stopped with an update outside the test grant.");
+                throw new TelegramError(409);
+              }
+            }
+            return batch;
+          },
+        };
+        const tasks = [pollTopicIntake(guardedTelegram, state, signal), processQueue()].map(async (task) => {
           try { await task; }
           catch (error) {
             if (!(signal.aborted && error instanceof Error && error.name === "AbortError")) throw error;
