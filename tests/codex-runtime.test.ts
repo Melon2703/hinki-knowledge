@@ -22,7 +22,7 @@ function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>) {
       return { events: read(signal) };
     },
   };
-  const runtime = createCodexRuntime(workspace, { model: "fixture" }, {
+  const runtime = createCodexRuntime(workspace, {
     startThread(options) {
       calls.push({ options });
       return thread;
@@ -32,7 +32,7 @@ function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>) {
       return thread;
     },
   });
-  return { calls, run: (options?: { threadId?: string; signal?: AbortSignal }) => runtime.run("synthetic turn", options) };
+  return { calls, run: (options?: Parameters<typeof runtime.run>[1]) => runtime.run("synthetic turn", options) };
 }
 
 function emitting(...events: ThreadEvent[]) {
@@ -50,7 +50,7 @@ test("maps the pinned SDK stream and uses native start and resume with restricte
   assert.deepEqual(calls.map(({ id }) => id), [undefined, "native-a"]);
   assert.deepEqual(calls[0].options, {
     workingDirectory: workspace.cwd, skipGitRepoCheck: true, approvalPolicy: "never", webSearchMode: "disabled",
-    model: "fixture", modelReasoningEffort: undefined,
+    model: "gpt-6.2-sol", modelReasoningEffort: "medium",
   });
 });
 
@@ -73,6 +73,16 @@ test("rejects incomplete, failed and mismatched SDK turns and records the candid
     yield* [started, reply, completed];
     throw Error("CLI exited with nonzero status");
   }).run(), /did not exit cleanly/);
+});
+
+test("opt-in diagnostics report completed tool item categories only", async () => {
+  const item = { type: "command_execution", id: "tool", command: "private command",
+    aggregated_output: "private output", status: "completed" } as const;
+  const { run } = harness(emitting(started, { type: "item.started", item },
+    { type: "item.completed", item }, reply, completed));
+  const seen: string[] = [];
+  await run({ onToolItemCompleted: (type) => seen.push(type) });
+  assert.deepEqual(seen, ["command_execution"]);
 });
 
 test("forwards active cancellation and refuses an aborted turn even if a terminal event arrives", async () => {

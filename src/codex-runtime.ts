@@ -1,5 +1,5 @@
 import { Codex } from "@openai/codex-sdk";
-import type { ModelReasoningEffort, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
+import type { ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
 import { assertRuntimeConfiguration, runtimeEnvironment } from "./runtime-workspace.ts";
 import type { RuntimeWorkspace } from "./runtime-workspace.ts";
 
@@ -13,6 +13,8 @@ type ThreadClient = {
 };
 
 export type CodexTurnResult = { threadId: string; reply: string; usage: Usage };
+export type CodexToolItem = "command_execution" | "file_change" | "mcp_tool_call" | "web_search";
+export const knowledgeCodexSettings = { model: "gpt-6.2-sol", modelReasoningEffort: "medium" } as const;
 
 export class CodexTurnError extends Error {
   readonly candidateThreadId?: string;
@@ -26,14 +28,9 @@ export class CodexTurnError extends Error {
   }
 }
 
-export function createCodexRuntime(
-  workspace: RuntimeWorkspace,
-  settings: { model?: string; modelReasoningEffort?: ModelReasoningEffort } = {},
-  client?: ThreadClient,
-) {
+export function createCodexRuntime(workspace: RuntimeWorkspace, client?: ThreadClient) {
   const options: ThreadOptions = {
-    model: settings.model,
-    modelReasoningEffort: settings.modelReasoningEffort,
+    ...knowledgeCodexSettings,
     workingDirectory: workspace.cwd,
     skipGitRepoCheck: true,
     approvalPolicy: "never",
@@ -41,8 +38,9 @@ export function createCodexRuntime(
   };
 
   return {
-    async run(input: string, { threadId, signal, onThreadStarted }: {
+    async run(input: string, { threadId, signal, onThreadStarted, onToolItemCompleted }: {
       threadId?: string; signal?: AbortSignal; onThreadStarted?: (id: string) => void;
+      onToolItemCompleted?: (type: CodexToolItem) => void;
     } = {}): Promise<CodexTurnResult> {
       signal?.throwIfAborted();
       const sdk = client ?? (() => {
@@ -67,6 +65,10 @@ export function createCodexRuntime(
               onThreadStarted?.(candidate);
               break;
             case "item.completed":
+              if (event.item.type === "command_execution" || event.item.type === "file_change"
+                || event.item.type === "mcp_tool_call" || event.item.type === "web_search") {
+                onToolItemCompleted?.(event.item.type);
+              }
               if (event.item.type === "agent_message"
                 && (event.item.phase === undefined || event.item.phase === "final_answer")) {
                 reply = event.item.text;

@@ -98,7 +98,11 @@ Set `HINKI_STAGE13_TEST_BOT_ID` to that bot's numeric ID,
 `HINKI_STAGE13_TEST_GRANT_FROM_MS` to the Unix time in milliseconds when the
 grant began. Set the cutoff before sending demo messages. Keep these settings
 fixed across restarts. The worker binds the database and Git checkpoint to
-this single test scope.
+this single test scope and to GPT-6.2 Sol at `medium`. Start a fresh runtime
+for this configuration when a previous demo database used the CLI defaults.
+The demo defaults to inline context. Set `HINKI_STAGE13_TEST_CONTEXT=file` to
+use the protected file as the context entry point on a fresh synthetic
+checkpoint. Keep the mode fixed for the entire demo.
 
 ```sh
 node eval/stage13-demo.ts serve "$runtime" "$cli"
@@ -148,6 +152,49 @@ runtime directory and SQLite state for diagnosis. For disk-full failures,
 restore free space before resuming. Machine sleep stops progress and Telegram
 updates can expire while the service is down. The tests cover application
 interruptions, with no power-loss durability measurement.
+
+## Stage 1.4 synthetic resource benchmark
+
+Run from the checkout in a macOS host shell. For each sample, initialize a
+fresh private synthetic runtime outside Git checkouts and system temporary
+directories, and sign in with its own official ChatGPT login as in the
+Stage 1.3 runbook. Use the bundled CLI 0.177.4. Each line of benchmark
+output contains counters and status only. Keep any captured output and
+native session files inside the private runtime.
+
+```sh
+node eval/stage14-benchmark.ts first "$runtime" "$cli" gpt-6.2-sol medium file
+node eval/stage14-benchmark.ts resume "$runtime" "$cli" gpt-6.2-sol medium file
+node eval/stage14-benchmark.ts holdout "$runtime" "$cli" gpt-6.2-sol medium file
+```
+
+The first two commands replay the five Stage 1.3 originals with a process
+restart after B1. The third sends a longer authored route in a new topic.
+The SDK is native. The harness injects private-topic updates and uses an
+in-process outbox receiver. The authorized live Telegram smoke is separate.
+Review the committed files and private reply/source evidence in the runtime
+against the originals. For the holdout, check stop order, transfer and meal
+stops, the dry-weather detour, workshop availability, the independent bridge
+recommendation and the unresolved turn. Do not resume a failed sample as if it
+were a successful first attempt.
+
+The model and reasoning effort are fixed to GPT-6.2 Sol at `medium`.
+For the matched candidate, replace `file` with `inline` in all three commands.
+Both modes write the exact same protected metadata file and use the same
+instructions for source citations, Git and UUIDs. Inline mode also includes
+the file contents in the SDK input. Keep the mode fixed across the restart.
+Verify the model and effort from native evidence and compare the same six turns,
+including the held-out route. Repeat the five core turns per mode in fresh
+workspaces, subject to the subscription limit. Stop on auth or quota errors.
+Check usage deltas, elapsed time, completed tool item categories, attempts and
+native continuity alongside the human review.
+
+The CLI's terminal usage is a thread snapshot. Add same-thread deltas across
+turns and keep cached input and reasoning as breakdowns of input and output.
+An all-zero report can represent missing usage. The SDK does not expose all
+internal requests, compaction, effective model settings or quota consumption
+in this stream. SDK wall time includes process startup and tooling. The
+controlled queue delay measures intake-to-dispatch without contention.
 
 ## Legacy operation and recovery
 

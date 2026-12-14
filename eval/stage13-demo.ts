@@ -2,12 +2,12 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { createCodexRuntime } from "../src/codex-runtime.ts";
+import { createCodexRuntime, knowledgeCodexSettings } from "../src/codex-runtime.ts";
 import { initializeRuntimeWorkspace, openRuntimeWorkspace, runtimeEnvironment } from "../src/runtime-workspace.ts";
 import { isTelegramId, privateTopicUpdate, TelegramError, telegramClient } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
-import { withTopicWorker } from "../src/topic-worker.ts";
+import { topicPromptVersion, withTopicWorker } from "../src/topic-worker.ts";
 
 async function main() {
   const [action, root, argument] = process.argv.slice(2);
@@ -61,11 +61,21 @@ async function main() {
   const authorId = Number(process.env.HINKI_STAGE13_TEST_AUTHOR_ID);
   const from = Number(process.env.HINKI_STAGE13_TEST_GRANT_FROM_MS);
   const grantId = process.env.HINKI_STAGE13_TEST_GRANT_ID;
+  const context = process.env.HINKI_STAGE13_TEST_CONTEXT ?? "inline";
+  const fixtureSetting = process.env.HINKI_STAGE13_TEST_FIXTURE;
+  const fixture: { threadId: number; messages: string[] } | undefined =
+    fixtureSetting === undefined ? undefined : JSON.parse(fixtureSetting);
   if (!isTelegramId(botId) || !isTelegramId(authorId) || !grantId || !isTelegramId(from) || from > Date.now()) {
     throw new Error("Configure the disposable bot, one authorized test account, grant ID and grant cutoff.");
   }
   if (action === "serve" && (!token || !token.startsWith(botId + ":") || !/^[0-9]+:[a-zA-Z0-9_-]+$/.test(token))) {
     throw new Error("Set the token for the authorized disposable bot.");
+  }
+  if (context !== "file" && context !== "inline") throw new Error("Set the synthetic context mode to file or inline.");
+  if (fixtureSetting !== undefined && (!fixture || !isTelegramId(fixture.threadId)
+    || !Array.isArray(fixture.messages) || !fixture.messages.length
+    || fixture.messages.some((text) => typeof text !== "string" || !text.trim() || text.length > 4096))) {
+    throw new Error("Configure the disposable topic and exact synthetic messages.");
   }
   if (action === "recover-running" && argument !== "--writers-stopped") throw new Error("Verify all former writers have stopped before passing --writers-stopped.");
 
@@ -73,9 +83,12 @@ async function main() {
     botId, grantFor: (id) => id === authorId ? { id: grantId, from, classification: "authorized-test" } : undefined,
   });
   try {
+    const { model, modelReasoningEffort } = knowledgeCodexSettings;
     await withTopicWorker({
       workspace, state, runtime: createCodexRuntime(workspace), authorId, grantId,
-      runtimeKey: `codex-sdk-0.177.4-${from}`, interruptedWritersStopped: action === "recover-running",
+      runtimeKey: `codex-sdk-0.177.4-${model}-${modelReasoningEffort}-${topicPromptVersion}-${context}-${from}`,
+      inlineContext: context === "inline",
+      interruptedWritersStopped: action === "recover-running",
     }, async (worker) => {
       if (action === "recover-running") return;
       if (action === "retry") {
@@ -103,7 +116,10 @@ async function main() {
             const batch = await telegram.getUpdates(offset, timeout, pollingSignal);
             for (const update of batch) {
               const event = privateTopicUpdate(update);
-              if (!event || !state.access(event.authorId, event.chatId, event.date)) {
+              const inFixture = !fixture || (event && "route" in event && event.route.threadId === fixture.threadId
+                && (event.kind === "service"
+                  || (event.kind === "message" && typeof event.text === "string" && fixture.messages.includes(event.text))));
+              if (!event || !inFixture || !state.access(event.authorId, event.chatId, event.date)) {
                 console.error("Synthetic polling stopped with an update outside the test grant.");
                 throw new TelegramError(409);
               }
@@ -134,7 +150,7 @@ async function main() {
 
 await main().catch((error: unknown) => {
   // Errors containing a Telegram request URL, original or candidate reply must not reach logs.
-  if (error instanceof Error && (/^(?:Usage: |Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
+  if (error instanceof Error && (/^(?:Usage: |Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Set the synthetic context mode|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
     console.error(error.message);
   } else {
     console.error("Stage 1.3 command failed. Inspect only the disposable workspace and host state.");
