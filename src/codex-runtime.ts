@@ -16,11 +16,13 @@ export type CodexTurnResult = { threadId: string; reply: string; usage: Usage };
 
 export class CodexTurnError extends Error {
   readonly candidateThreadId?: string;
+  readonly processExitedCleanly: boolean;
 
-  constructor(message: string, candidateThreadId?: string) {
+  constructor(message: string, candidateThreadId?: string, processExitedCleanly = false) {
     super(message);
     this.name = "CodexTurnError";
     this.candidateThreadId = candidateThreadId;
+    this.processExitedCleanly = processExitedCleanly;
   }
 }
 
@@ -39,7 +41,9 @@ export function createCodexRuntime(
   };
 
   return {
-    async run(input: string, { threadId, signal }: { threadId?: string; signal?: AbortSignal } = {}): Promise<CodexTurnResult> {
+    async run(input: string, { threadId, signal, onThreadStarted }: {
+      threadId?: string; signal?: AbortSignal; onThreadStarted?: (id: string) => void;
+    } = {}): Promise<CodexTurnResult> {
       signal?.throwIfAborted();
       const sdk = client ?? (() => {
         assertRuntimeConfiguration(workspace);
@@ -50,6 +54,7 @@ export function createCodexRuntime(
       let reply: string | undefined;
       let usage: Usage | undefined;
       let failure: string | undefined;
+      let processExitedCleanly = false;
       try {
         const thread = threadId ? sdk.resumeThread(threadId, options) : sdk.startThread(options);
         const { events } = await thread.runStreamed(input, { signal });
@@ -59,6 +64,7 @@ export function createCodexRuntime(
               if (candidate && candidate !== event.thread_id) failure ??= "Codex returned an unexpected thread ID";
               candidate = event.thread_id;
               observedThread = true;
+              onThreadStarted?.(candidate);
               break;
             case "item.completed":
               if (event.item.type === "agent_message"
@@ -76,6 +82,7 @@ export function createCodexRuntime(
               break;
           }
         }
+        processExitedCleanly = true;
       } catch {
         failure ??= "Codex stream did not exit cleanly";
       }
@@ -85,7 +92,8 @@ export function createCodexRuntime(
         throw error;
       }
       if (failure || !observedThread || !candidate || !usage || !reply?.trim()) {
-        throw new CodexTurnError(failure ?? "Codex turn ended without a thread ID, successful terminal event and final reply", candidate);
+        throw new CodexTurnError(failure ?? "Codex turn ended without a thread ID, successful terminal event and final reply",
+          candidate, processExitedCleanly);
       }
       return { threadId: candidate, reply, usage };
     },

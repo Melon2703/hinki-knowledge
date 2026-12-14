@@ -1,0 +1,129 @@
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { createCodexRuntime } from "../src/codex-runtime.ts";
+import { initializeRuntimeWorkspace, openRuntimeWorkspace, runtimeEnvironment } from "../src/runtime-workspace.ts";
+import { isTelegramId, telegramClient } from "../src/telegram.ts";
+import { pollTopicIntake } from "../src/topic-bot.ts";
+import { openTopicState } from "../src/topic-state.ts";
+import { withTopicWorker } from "../src/topic-worker.ts";
+
+async function main() {
+  const [action, root, argument] = process.argv.slice(2);
+  if (!root) throw new Error("Usage: node eval/stage13-demo.ts <init|auth|serve|inspect|recover-running|retry> <absolute runtime root> [argument]");
+  if (action === "init") {
+    initializeRuntimeWorkspace(root, "synthetic");
+    return;
+  }
+  const workspace = openRuntimeWorkspace(root, "synthetic", true);
+  const path = join(workspace.host, "stage13-topics.sqlite");
+  if (action === "inspect") {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      console.table(db.prepare(`
+        SELECT t.id AS turn, p.threadId AS lane, e.status, e.attempt, e.base, t.finalRevision AS final,
+          CASE WHEN t.sessionId IS NULL THEN NULL ELSE dense_rank() OVER (ORDER BY t.sessionId) END AS session,
+          json_extract(e.preparedJson, '$.usage.input_tokens') AS inputTokens,
+          json_extract(e.preparedJson, '$.usage.output_tokens') AS outputTokens,
+          (SELECT count(*) FROM topic_outbox o WHERE o.turnId = t.id AND o.state = 'sent') AS sent,
+          (SELECT count(*) FROM topic_outbox o WHERE o.turnId = t.id AND o.uncertain = 1) AS uncertain
+        FROM topic_turns t JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON e.turnId = t.id
+        ORDER BY t.rowid
+      `).all());
+    } finally {
+      db.close();
+    }
+    return;
+  }
+  if (action === "auth" || action === "serve") {
+    if (!argument) throw new Error("Pass the absolute path of the SDK's bundled Codex CLI.");
+    const env = runtimeEnvironment(workspace);
+    const cli = resolve(argument);
+    const version = spawnSync(cli, ["--version"], { env, encoding: "utf8" });
+    if (version.status !== 0 || !/^codex-cli 0\.177\.4\s*$/.test(version.stdout)) {
+      throw new Error("The pinned Codex CLI 0.177.4 is required.");
+    }
+    const login = spawnSync(cli, ["login", "status"], { env, encoding: "utf8" });
+    if (login.status !== 0 || !/logged in using chatgpt/i.test(login.stdout + login.stderr)) {
+      throw new Error("Official ChatGPT login is required in this disposable runtime.");
+    }
+    if (action === "auth") {
+      console.log("Pinned Codex CLI and isolated ChatGPT login verified.");
+      return;
+    }
+  } else if (action !== "recover-running" && action !== "retry") {
+    throw new Error("Unknown Stage 1.3 command.");
+  }
+
+  const token = process.env.HINKI_STAGE13_TEST_BOT_TOKEN;
+  const botId = Number(process.env.HINKI_STAGE13_TEST_BOT_ID);
+  const authorId = Number(process.env.HINKI_STAGE13_TEST_AUTHOR_ID);
+  const from = Number(process.env.HINKI_STAGE13_TEST_GRANT_FROM_MS);
+  const grantId = process.env.HINKI_STAGE13_TEST_GRANT_ID;
+  if (!isTelegramId(botId) || !isTelegramId(authorId) || !grantId || !isTelegramId(from) || from > Date.now()) {
+    throw new Error("Configure the disposable bot, one authorized test account, grant ID and grant cutoff.");
+  }
+  if (action === "serve" && (!token || !token.startsWith(botId + ":") || !/^[0-9]+:[a-zA-Z0-9_-]+$/.test(token))) {
+    throw new Error("Set the token for the authorized disposable bot.");
+  }
+  if (action === "recover-running" && argument !== "--writers-stopped") throw new Error("Verify all former writers have stopped before passing --writers-stopped.");
+
+  const state = openTopicState(path, {
+    botId, grantFor: (id) => id === authorId ? { id: grantId, from, classification: "authorized-test" } : undefined,
+  });
+  try {
+    await withTopicWorker({
+      workspace, state, runtime: createCodexRuntime(workspace), authorId, grantId,
+      runtimeKey: `codex-sdk-0.177.4-${from}`, interruptedWritersStopped: action === "recover-running",
+    }, async (worker) => {
+      if (action === "recover-running") return;
+      if (action === "retry") {
+        if (!argument || !worker.retryTurn(argument)) throw new Error("No eligible failed turn found.");
+        return;
+      }
+      const telegram = telegramClient(token!);
+      const shutdown = new AbortController();
+      const stop = () => shutdown.abort();
+      const signal = shutdown.signal;
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      async function processQueue() {
+        while (!signal.aborted) {
+          if (await worker.deliverNext(telegram, signal)) continue;
+          if (signal.aborted) break;
+          if (await worker.runNext(AbortSignal.any([signal, AbortSignal.timeout(180_000)]))) continue;
+          await delay(250, undefined, { signal });
+        }
+      }
+      try {
+        const tasks = [pollTopicIntake(telegram, state, signal), processQueue()].map(async (task) => {
+          try { await task; }
+          catch (error) {
+            if (!(signal.aborted && error instanceof Error && error.name === "AbortError")) throw error;
+          } finally {
+            stop();
+          }
+        });
+        const outcomes = await Promise.allSettled(tasks);
+        const failure = outcomes.find((outcome) => outcome.status === "rejected");
+        if (failure) throw failure.reason;
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+    });
+  } finally {
+    state.close();
+  }
+}
+
+await main().catch((error: unknown) => {
+  // Errors containing a Telegram request URL, original or candidate reply must not reach logs.
+  if (error instanceof Error && (/^(?:Usage: |Pass the absolute|The pinned|Official ChatGPT|Configure the disposable|Set the token|Verify all former|No eligible|Unknown Stage|Codex execution ended|Interrupted Codex|Another process|Unexpected knowledge HEAD|Knowledge work tree is dirty|Protected files changed|Authorization changed)/).test(error.message)) {
+    console.error(error.message);
+  } else {
+    console.error("Stage 1.3 command failed. Inspect only the disposable workspace and host state.");
+  }
+  process.exitCode = 1;
+});

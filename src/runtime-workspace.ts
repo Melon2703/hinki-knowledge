@@ -155,11 +155,12 @@ export function initializeRuntimeWorkspace(path: string, scope: RuntimeScope) {
   return workspace;
 }
 
-export function openRuntimeWorkspace(path: string, scope: RuntimeScope) {
+export function openRuntimeWorkspace(path: string, scope: RuntimeScope, allowDamagedKnowledge = false) {
   scopeSchema.parse(scope);
   const workspace = layout(canonicalRoot(path, false), scope);
-  for (const path of [workspace.cwd, workspace.host, workspace.sources, workspace.knowledge, workspace.git,
+  for (const path of [workspace.cwd, workspace.host, workspace.sources, workspace.git,
     workspace.codexHome, workspace.home, workspace.temp, workspace.exports]) directory(path);
+  if (!allowDamagedKnowledge) directory(workspace.knowledge);
   if (decodeUtf8(readRegularFile(join(workspace.host, "scope"), 256)) !== scope + "\n") {
     throw Error("Runtime workspace scope does not match");
   }
@@ -198,8 +199,8 @@ export function projectSource(workspace: RuntimeWorkspace, source: ScopedSource)
   return relative(workspace.cwd, path);
 }
 
-export function protectedWorkspaceDigest(workspace: RuntimeWorkspace) {
-  openRuntimeWorkspace(workspace.root, workspace.scope);
+export function protectedWorkspaceDigest(workspace: RuntimeWorkspace, includeGit = true) {
+  openRuntimeWorkspace(workspace.root, workspace.scope, true);
   const hash = createHash("sha256");
   let count = 0;
   function include(path: string) {
@@ -217,7 +218,11 @@ export function protectedWorkspaceDigest(workspace: RuntimeWorkspace) {
   for (const name of readdirSync(workspace.cwd).sort()) {
     if (name !== "knowledge") include(join(workspace.cwd, name));
   }
-  include(workspace.git);
+  if (includeGit) include(workspace.git);
+  else {
+    include(join(workspace.git, "HEAD"));
+    include(join(workspace.git, "config"));
+  }
   include(join(workspace.host, "scope"));
   include(join(workspace.codexHome, "config.toml"));
   return hash.digest("hex");

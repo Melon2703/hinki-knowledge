@@ -38,14 +38,20 @@ const metadataSchema = z.discriminatedUnion("kind", [
 ]);
 
 const kindByDirectory = { places: "place", routes: "route", expertise: "expertise" } as const;
+export const knowledgeLimits = { files: 10_000, fileBytes: 262_144, totalBytes: 32 * 1024 * 1024 };
 type KnowledgeRecord = { path: string; metadata: z.infer<typeof metadataSchema>; body: string };
 export type KnowledgeBaseline = {
   protectedDigest: string;
   records: ReadonlyMap<string, KnowledgeRecord>;
+  files: ReadonlyMap<string, Buffer>;
 };
 
 function readKnowledgeFile(root: string, path: string) {
-  const content = decodeUtf8(readRegularFile(join(root, path), 262_144));
+  const filename = join(root, path);
+  const stat = lstatSync(filename);
+  if (stat.isFile() && (stat.mode & 0o111)) throw Error("Knowledge file cannot be executable");
+  const bytes = readRegularFile(filename, knowledgeLimits.fileBytes);
+  const content = decodeUtf8(bytes);
   const closed = content.indexOf("\n---\n", 4);
   if (!content.startsWith("---\n") || closed === -1 || content.includes("\r") || content.includes("\0")) {
     throw Error("Expected Markdown with JSON frontmatter and LF line endings");
@@ -53,29 +59,37 @@ function readKnowledgeFile(root: string, path: string) {
   const metadata = metadataSchema.parse(JSON.parse(content.slice(4, closed)));
   const body = content.slice(closed + 5);
   if (!body.trim()) throw Error("Knowledge document needs a body");
-  return { path, metadata, body };
+  return { record: { path, metadata, body }, bytes };
 }
 
 export function validateKnowledge(workspace: RuntimeWorkspace, before?: KnowledgeBaseline): KnowledgeBaseline {
   const protectedDigest = protectedWorkspaceDigest(workspace);
   if (before && protectedDigest !== before.protectedDigest) throw Error("Protected workspace content changed");
+  if (!lstatSync(workspace.knowledge).isDirectory() || realpathSync(workspace.knowledge) !== workspace.knowledge) {
+    throw Error("Knowledge root cannot be linked");
+  }
   const entries = readdirSync(workspace.knowledge).sort();
   if (entries.join("/") !== [...knowledgeDirectories].sort().join("/")) throw Error("Unexpected knowledge paths");
 
   const records = new Map<string, KnowledgeRecord>();
+  const files = new Map<string, Buffer>();
+  let totalBytes = 0;
   for (const dir of knowledgeDirectories) {
     const root = join(workspace.knowledge, dir);
     if (!lstatSync(root).isDirectory() || realpathSync(root) !== root) throw Error("Knowledge directory cannot be linked");
     for (const name of readdirSync(root).sort()) {
       const path = dir + "/" + name;
-      if (records.size >= 10_000 || !/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(name)) {
+      if (records.size >= knowledgeLimits.files || !/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(name)) {
         throw Error("Unexpected knowledge file name or document count");
       }
-      const record = readKnowledgeFile(workspace.knowledge, path);
+      const { record, bytes } = readKnowledgeFile(workspace.knowledge, path);
+      totalBytes += bytes.length;
+      if (totalBytes > knowledgeLimits.totalBytes) throw Error("Knowledge exceeds the total size limit");
       if (record.metadata.kind !== kindByDirectory[dir] || records.has(record.metadata.id)) {
         throw Error("Knowledge kind or UUID conflicts");
       }
       records.set(record.metadata.id, record);
+      files.set(path, bytes);
     }
   }
 
@@ -110,5 +124,5 @@ export function validateKnowledge(workspace: RuntimeWorkspace, before?: Knowledg
     if (records.get(id)?.metadata.kind !== previous.metadata.kind) throw Error("Existing record identity was removed or changed");
   }
   if (protectedWorkspaceDigest(workspace) !== protectedDigest) throw Error("Protected workspace changed during validation");
-  return { records, protectedDigest };
+  return { records, files, protectedDigest };
 }

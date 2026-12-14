@@ -15,6 +15,15 @@ type Session = { threadId: string; runtimeKey: string; lastTurnId: string };
 type Delivery = {
   turnId: string; position: number; topicId: number; textJson: string; attempts: number;
 };
+export type PreparedReply = {
+  tree: string; threadId: string; chunks: string[];
+  usage: import("@openai/codex-sdk").Usage;
+};
+export type ActiveTurn = {
+  turnId: string; topicId: number; attempt: number; base: string; runtimeKey: string;
+  expectedThread: string | null; candidate: string | null; contextDigest: string; gitDigest: string;
+  status: "running" | "prepared"; preparedJson: string | null; feedback: string | null;
+};
 
 function initialize(db: DatabaseSync) {
   inboxTransaction(db, () => {
@@ -67,6 +76,23 @@ function initialize(db: DatabaseSync) {
   });
 }
 
+function initializeExecution(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS topic_writer (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1), binding TEXT NOT NULL, revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS topic_execution (
+      turnId TEXT PRIMARY KEY REFERENCES topic_turns(id), status TEXT NOT NULL
+        CHECK (status IN ('running','prepared','retry','failed','completed')),
+      attempt INTEGER NOT NULL, base TEXT NOT NULL, runtimeKey TEXT NOT NULL,
+      expectedThread TEXT, candidate TEXT, contextDigest TEXT NOT NULL, gitDigest TEXT NOT NULL,
+      preparedJson TEXT, nextAt INTEGER NOT NULL DEFAULT 0, feedback TEXT
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS topic_one_active
+      ON topic_execution ((1)) WHERE status IN ('running','prepared');
+  `);
+}
+
 /** Host-only state for a disposable synthetic environment. A changed grant must receive a new ID. */
 export function openTopicState(path: string, options: {
   botId: number;
@@ -85,6 +111,7 @@ export function openTopicState(path: string, options: {
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = EXTRA; PRAGMA foreign_keys = ON");
     initialize(db);
+    inboxTransaction(db, () => initializeExecution(db));
   } catch (error) {
     db.close();
     throw error;
@@ -190,8 +217,140 @@ export function openTopicState(path: string, options: {
     `).get(topicId, runtimeKey) as Session | undefined;
   }
 
-  // The caller supplies a successful result after its knowledge commit (or a validated no-change turn).
-  // The Stage 1.3 worker owns prepare/commit/recovery and is the only intended caller outside tests.
+  function bindWriter(binding: string, initialRevision: string) {
+    return inboxTransaction(db, () => {
+      const persisted = db.prepare("SELECT * FROM topic_writer WHERE singleton = 1").get();
+      const key = JSON.stringify([botId, binding]);
+      if (!persisted) {
+        if (!initialRevision) throw new Error("A new writer requires the original empty knowledge commit.");
+        db.prepare("INSERT INTO topic_writer VALUES (1, ?, ?)").run(key, initialRevision);
+        return initialRevision;
+      }
+      if (persisted.binding !== key) throw new Error("Workspace belongs to a different synthetic scope.");
+      return String(persisted.revision);
+    });
+  }
+
+  function activeTurn() {
+    return db.prepare(`
+      SELECT e.*, t.topicId FROM topic_execution e JOIN topic_turns t ON t.id = e.turnId
+      WHERE e.status IN ('running','prepared')
+    `).get() as ActiveTurn | undefined;
+  }
+
+  function readyTurns() {
+    return db.prepare(`
+      SELECT t.id, t.topicId, e.feedback FROM topic_turns t LEFT JOIN topic_execution e ON t.id = e.turnId
+      WHERE t.finalRevision IS NULL AND (e.status IS NULL OR (e.status = 'retry' AND e.nextAt <= ?))
+        AND NOT EXISTS (
+          SELECT 1 FROM topic_turns older
+          WHERE older.topicId = t.topicId AND older.rowid < t.rowid AND older.finalRevision IS NULL
+        )
+        AND NOT EXISTS (SELECT 1 FROM topic_outbox o WHERE o.topicId = t.topicId AND o.state != 'sent')
+      ORDER BY t.rowid
+    `).all(now()) as { id: string; topicId: number; feedback: string | null }[];
+  }
+
+  function claimTurn(turnId: string, base: string, runtimeKey: string, contextDigest: string, gitDigest: string) {
+    return inboxTransaction(db, () => {
+      const ready = readyTurns().find(({ id }) => id === turnId);
+      if (!ready || !topic(ready.topicId)) throw new Error("Turn is unavailable to claim.");
+      const expectedThread = session(ready.topicId, runtimeKey)?.threadId ?? null;
+      db.prepare(`
+        INSERT INTO topic_execution
+          (turnId, status, attempt, base, runtimeKey, expectedThread, contextDigest, gitDigest)
+        VALUES (?, 'running', 1, ?, ?, ?, ?, ?)
+        ON CONFLICT (turnId) DO UPDATE SET status = 'running', attempt = attempt + 1,
+          base = excluded.base, runtimeKey = excluded.runtimeKey, expectedThread = excluded.expectedThread,
+          contextDigest = excluded.contextDigest, gitDigest = excluded.gitDigest, candidate = NULL
+      `).run(turnId, base, runtimeKey, expectedThread, contextDigest, gitDigest);
+      return activeTurn()!;
+    });
+  }
+
+  function noteCandidate(turnId: string, threadId?: string) {
+    if (threadId && threadId.length <= 200) {
+      db.prepare("UPDATE topic_execution SET candidate = ? WHERE turnId = ? AND status = 'running'").run(threadId, turnId);
+    }
+  }
+
+  function checkThread(topicId: number, runtimeKey: string, threadId: string, expectedThread: string | null) {
+    const previous = db.prepare("SELECT * FROM native_sessions WHERE threadId = ?").get(threadId);
+    if ((expectedThread && expectedThread !== threadId)
+      || (previous && (previous.topicId !== topicId || previous.runtimeKey !== runtimeKey || expectedThread !== threadId))) {
+      throw new Error("Native thread is unexpected or belongs to a prior session.");
+    }
+  }
+
+  function prepareTurn(turnId: string, result: PreparedReply) {
+    return inboxTransaction(db, () => {
+      const turn = activeTurn();
+      if (!turn || turn.turnId !== turnId || turn.status !== "running" || !topic(turn.topicId)) {
+        throw new Error("Turn is unavailable to prepare.");
+      }
+      checkThread(turn.topicId, turn.runtimeKey, result.threadId, turn.expectedThread);
+      db.prepare("UPDATE topic_execution SET status = 'prepared', preparedJson = ?, candidate = ? WHERE turnId = ?")
+        .run(JSON.stringify(result), result.threadId, turnId);
+    });
+  }
+
+  function failTurn(turn: ActiveTurn, feedback: string, retry: boolean) {
+    inboxTransaction(db, () => {
+      if (activeTurn()?.turnId !== turn.turnId) throw new Error("Active turn changed during recovery.");
+      db.prepare("UPDATE topics SET currentSession = NULL WHERE id = ? AND currentSession = ?")
+        .run(turn.topicId, turn.expectedThread);
+      const status = retry && turn.attempt < 3 && topic(turn.topicId) ? "retry" : "failed";
+      db.prepare(`
+        UPDATE topic_execution SET status = ?, feedback = ?, preparedJson = NULL, nextAt = ? WHERE turnId = ?
+      `).run(status, feedback, now() + 5_000 * 2 ** (turn.attempt - 1), turn.turnId);
+    });
+  }
+
+  function retryTurn(turnId: string, allowTopic: (id: number) => unknown = topic) {
+    return inboxTransaction(db, () => {
+      const row = db.prepare("SELECT topicId FROM topic_turns WHERE id = ?").get(turnId);
+      if (!row || !topic(Number(row.topicId)) || !allowTopic(Number(row.topicId))) return false;
+      return db.prepare(`
+        UPDATE topic_execution SET status = 'retry', attempt = 0, nextAt = 0 WHERE turnId = ? AND status = 'failed'
+      `).run(turnId).changes === 1;
+    });
+  }
+
+  function transcript(topicId: number, beforeTurnId: string) {
+    if (!topic(topicId)) return [];
+    const turns = db.prepare(`
+      SELECT id FROM topic_turns WHERE topicId = ? AND finalRevision IS NOT NULL
+        AND rowid < (SELECT rowid FROM topic_turns WHERE id = ? AND topicId = ?)
+      ORDER BY rowid DESC LIMIT 4
+    `).all(topicId, beforeTurnId, topicId).reverse();
+    return turns.map(({ id }) => ({
+      messages: turnInputs(String(id)).map(({ source }) => ({ id: source.id, text: source.text })),
+      replies: (db.prepare(`
+        SELECT textJson, messageId, state FROM topic_outbox WHERE turnId = ? ORDER BY position
+      `).all(id) as { textJson: string; messageId: number | null; state: string }[]).map((row) => ({
+        text: JSON.parse(row.textJson) as string, messageId: row.messageId, delivered: row.state === "sent",
+      })),
+    }));
+  }
+
+  function linkedReply(topicId: number, reply?: AcceptedUpdate["replyTo"]) {
+    const route = topic(topicId);
+    if (!route || !reply || reply.chatId !== route.chatId || reply.threadId !== route.threadId) return;
+    if (reply.isBot && reply.senderId === botId) {
+      const row = db.prepare("SELECT textJson FROM topic_outbox WHERE topicId = ? AND messageId = ? AND state = 'sent'")
+        .get(topicId, reply.messageId);
+      if (row) return { text: JSON.parse(String(row.textJson)) as string, delivered: true };
+    }
+    if (!reply.isBot && reply.senderId === route.authorId) {
+      const row = db.prepare("SELECT sourceId FROM topic_updates WHERE topicId = ? AND messageId = ?")
+        .get(topicId, reply.messageId);
+      if (typeof row?.sourceId === "string") {
+        const original = getSubmission(db, row.sourceId)!;
+        return { id: original.id, text: original.text };
+      }
+    }
+  }
+
   function finalizeTurn(turnId: string, result: {
     revision: string; threadId: string; runtimeKey: string; chunks: readonly string[];
   }) {
@@ -204,6 +363,16 @@ export function openTopicState(path: string, options: {
     return inboxTransaction(db, () => {
       const turn = db.prepare("SELECT * FROM topic_turns WHERE id = ?").get(turnId) as Turn | undefined;
       if (!turn || !topic(turn.topicId)) throw new Error("Turn access is unavailable.");
+      const execution = db.prepare("SELECT * FROM topic_execution WHERE turnId = ?").get(turnId);
+      const writer = db.prepare("SELECT revision FROM topic_writer WHERE singleton = 1").get();
+      if (writer && turn.finalRevision === null) {
+        const prepared = execution?.status === "prepared"
+          ? JSON.parse(String(execution.preparedJson)) as PreparedReply : undefined;
+        if (!prepared || execution?.base !== writer.revision || execution?.runtimeKey !== runtimeKey
+          || prepared.threadId !== threadId || JSON.stringify(prepared.chunks) !== JSON.stringify(chunks)) {
+          throw new Error("Turn has no matching prepared result.");
+        }
+      }
       const previous = db.prepare("SELECT * FROM native_sessions WHERE threadId = ?").get(threadId);
       if (previous && (previous.topicId !== turn.topicId || previous.runtimeKey !== runtimeKey)) {
         throw new Error("Native thread belongs to another topic or runtime.");
@@ -224,10 +393,19 @@ export function openTopicState(path: string, options: {
       db.prepare("UPDATE topic_turns SET finalRevision = ?, sessionId = ? WHERE id = ?").run(revision, threadId, turnId);
       const insert = db.prepare("INSERT INTO topic_outbox (turnId, position, topicId, textJson) VALUES (?, ?, ?, ?)");
       encoded.forEach((body, position) => insert.run(turnId, position, turn.topicId, body));
+      if (writer) {
+        db.prepare("UPDATE topic_execution SET status = 'completed' WHERE turnId = ?").run(turnId);
+        db.prepare("UPDATE topic_writer SET revision = ? WHERE singleton = 1").run(revision);
+      }
     });
   }
 
-  async function deliverNext(telegram: Pick<ReturnType<typeof telegramClient>, "replyToTopic">, signal: AbortSignal) {
+  function recoverDeliveries() {
+    db.prepare("UPDATE topic_outbox SET state = 'failed', uncertain = 1 WHERE state = 'sending'").run();
+  }
+
+  async function deliverNext(telegram: Pick<ReturnType<typeof telegramClient>, "replyToTopic">, signal: AbortSignal,
+    allowTopic: (id: number) => unknown = topic) {
     signal.throwIfAborted();
     const entry = inboxTransaction(db, () => {
       const ready = db.prepare(`
@@ -238,7 +416,7 @@ export function openTopicState(path: string, options: {
           )
         ORDER BY o.rowid
       `).all(now()) as Delivery[];
-      const row = ready.find(({ topicId }) => topic(topicId));
+      const row = ready.find(({ topicId }) => topic(topicId) && allowTopic(topicId));
       if (row) db.prepare(`
         UPDATE topic_outbox SET state = 'sending', attempts = attempts + 1 WHERE turnId = ? AND position = ?
       `).run(row.turnId, row.position);
@@ -246,7 +424,7 @@ export function openTopicState(path: string, options: {
     });
     if (!entry) return false;
     const destination = topic(entry.topicId);
-    if (!destination || signal.aborted) {
+    if (!destination || !allowTopic(destination.id) || signal.aborted) {
       db.prepare(`
         UPDATE topic_outbox SET state = 'pending', attempts = attempts - 1 WHERE turnId = ? AND position = ?
       `).run(entry.turnId, entry.position);
@@ -275,5 +453,7 @@ export function openTopicState(path: string, options: {
     return true;
   }
 
-  return { access, accept, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, close: () => db.close() };
+  return { access, accept, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
+    bindWriter, activeTurn, readyTurns, claimTurn, noteCandidate, checkThread, prepareTurn, failTurn, retryTurn,
+    transcript, linkedReply, close: () => db.close() };
 }
