@@ -7,12 +7,12 @@ const tokenPattern = /^hinki_[A-Za-z0-9_-]{32}$/;
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
 const sources = {
-  command: "/consent_sources_v1",
-  terms: "Я разрешаю Hinki сохранять присланные мной тексты, ссылки и уточнения, а также хранить и использовать производные заметки для подготовки публичных туристических рекомендаций. Я вправе передать эти материалы на таких условиях. Публикация оригиналов требует отдельного разрешения. Отозвать доступ и запросить удаление можно у владельца Hinki.",
+  command: "/consent_sources_v2",
+  terms: "Я разрешаю Hinki сохранять присланные мной тексты, ссылки, голосовые сообщения, аудио, документы, фото и уточнения в том виде, в котором их передаёт Telegram. Hinki может локально готовить расшифровки аудио и извлекать текст документов, хранить эти материалы и производные заметки и использовать их для подготовки публичных туристических рекомендаций. Я вправе передать эти материалы на таких условиях. Публикация оригиналов требует отдельного разрешения. Отозвать согласие и запросить удаление можно у владельца Hinki.",
 } as const;
 const cloud = {
-  command: "/consent_cloud_v1",
-  terms: "Я отдельно разрешаю передавать эти материалы в облачный сервис OpenAI Codex для анализа и ведения базы знаний Hinki. При отзыве Hinki прекращает дальнейшую обработку. Сроки хранения копий у поставщика зависят от его правил. Обработка голосовых, файлов, фото и поиск по внешним источникам потребуют отдельного уведомления и согласия.",
+  command: "/consent_cloud_v2",
+  terms: "Я отдельно разрешаю передавать материалы и производные представления, в том числе расшифровки и текст документов, в облачный сервис OpenAI Codex для анализа и ведения базы знаний Hinki. При проверке по внешним источникам Hinki передаёт только необходимые общедоступные сведения. Личные данные, закрытые ссылки и материалы из переписки не передаются сторонним сайтам для поиска. При отзыве Hinki прекращает дальнейшую обработку. Сроки хранения копий у поставщика зависят от его правил.",
 } as const;
 
 const unavailable = "Приглашение недействительно или уже использовано. Попросите владельца Hinki прислать новую ссылку.";
@@ -137,23 +137,24 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
     },
     activeGrant(authorId: number) {
       const row = db.prepare(`
-        SELECT i.id, a.approvedAt FROM topic_activation a JOIN topic_invites i ON i.id = a.inviteId
-        WHERE i.botId = ? AND i.authorId = ? AND i.chatId = ? AND i.role = 'expert'
+        SELECT i.id, a.authorizedAt FROM topic_activation a JOIN topic_invites i ON i.id = a.inviteId
+        WHERE i.botId = ? AND i.authorId = ? AND i.chatId = ? AND i.role = 'expert' AND a.authorizedAt IS NOT NULL
           AND i.consumedAt IS NOT NULL AND i.revokedAt IS NULL AND i.accessRevokedAt IS NULL
           AND EXISTS (SELECT 1 FROM topic_consents WHERE inviteId = i.id AND command = ? AND terms = ?)
           AND EXISTS (SELECT 1 FROM topic_consents WHERE inviteId = i.id AND command = ? AND terms = ?)
       `).get(botId, authorId, authorId, sources.command, sources.terms, cloud.command, cloud.terms);
-      return row && { id: String(row.id), from: Number(row.approvedAt), classification: "expert" as const };
+      return row && { id: String(row.id), from: Number(row.authorizedAt), classification: "expert" as const };
     },
     activate(id: string) {
       return inboxTransaction(db, () => db.prepare(`
-        INSERT INTO topic_activation (singleton, inviteId, approvedAt)
-        SELECT 1, i.id, ? FROM topic_invites i WHERE i.id = ? AND i.botId = ?
+        INSERT INTO topic_activation (singleton, inviteId, approvedAt, authorizedAt)
+        SELECT 1, i.id, ?, ? FROM topic_invites i WHERE i.id = ? AND i.botId = ?
           AND i.consumedAt IS NOT NULL AND i.revokedAt IS NULL AND i.accessRevokedAt IS NULL
           AND EXISTS (SELECT 1 FROM topic_consents WHERE inviteId = i.id AND command = ? AND terms = ?)
           AND EXISTS (SELECT 1 FROM topic_consents WHERE inviteId = i.id AND command = ? AND terms = ?)
-        ON CONFLICT DO NOTHING
-      `).run(now(), id, botId, sources.command, sources.terms, cloud.command, cloud.terms).changes === 1);
+        ON CONFLICT(singleton) DO UPDATE SET authorizedAt = excluded.authorizedAt
+        WHERE topic_activation.inviteId = excluded.inviteId AND topic_activation.authorizedAt IS NULL
+      `).run(now(), now(), id, botId, sources.command, sources.terms, cloud.command, cloud.terms).changes === 1);
     },
     isEnrolled(authorId: number, chatId: number, id: string) {
       return enrollment(authorId, chatId)?.id === id;

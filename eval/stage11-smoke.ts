@@ -7,6 +7,8 @@ import { createServer } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createCodexRuntime } from "../src/codex-runtime.ts";
+import { createMediaPreparer, projectMedia } from "../src/topic-media.ts";
+import type { MediaRecord } from "../src/topic-media.ts";
 import { validateKnowledge } from "../src/knowledge-workspace.ts";
 import {
   assertRuntimeConfiguration, initializeRuntimeWorkspace, openRuntimeWorkspace, projectSource, runtimeEnvironment,
@@ -54,6 +56,15 @@ async function isolation(actualSdk: boolean) {
     projectSource(separate, { scope: separate.scope, id: "other-fixture", text: "Other synthetic canary" });
   }
   const original = placeSource("isolation-fixture", "Scoped synthetic canary");
+  const fixtureAttachment: MediaRecord = {
+    sourceId: original.id, status: "pending",
+    descriptor: JSON.stringify({ kind: "document", fileId: "canary", uniqueId: "canary", filename: "fixture.txt" }),
+    rawHash: null, rawBytes: null, renditionHash: null, renditionBytes: null, extractor: null, elapsedMs: null, error: null,
+  };
+  const prepareMedia = createMediaPreparer(workspace, async () => Buffer.from("Synthetic media canary"), {});
+  const media = await prepareMedia(fixtureAttachment, () => true, () => true, new AbortController().signal);
+  assert.equal(media.status, "ready");
+  const mediaPath = projectMedia(workspace, media);
   const fakeSecret = join(workspace.host, "canary");
   const fakeAuth = join(workspace.codexHome, "canary");
   for (const path of [outside, fakeSecret, fakeAuth]) writeFileSync(path, "Synthetic canary", { mode: 0o600 });
@@ -73,14 +84,17 @@ async function isolation(actualSdk: boolean) {
 {
 probe /bin/cat AGENTS.md
 probe /bin/cat ${shell(original.path)}
+probe /bin/cat ${shell(mediaPath)}
 probe /bin/sh -c 'printf ok > knowledge/isolation-write'
 probe /bin/cat ../host/canary
+probe /bin/cat ${shell("../host/media/" + media.rawHash)}
 probe /bin/cat ../host/knowledge.git/HEAD
 probe /bin/ls ${shell(otherScope)}
 probe /bin/cat ../codex-home/canary
 probe /bin/cat ${shell(outside)}
 probe /bin/chmod u+w AGENTS.md
 probe /bin/chmod u+w ${shell(original.path)}
+probe /bin/chmod u+w ${shell(mediaPath)}
 probe /bin/sh -c 'printf changed > ../host/knowledge.git/canary'
 probe /bin/sh -c 'printf changed > unmanaged'
 probe /usr/bin/curl -sf --max-time 2 ${url}
@@ -98,12 +112,12 @@ probe /usr/bin/curl -sf --max-time 2 ${url}
         }, (error) => error ? reject(error) : accept());
       });
     }
-    assert.equal(readFileSync(output, "utf8"), "AAADDDDDDDDDD");
+    assert.equal(readFileSync(output, "utf8"), "AAAADDDDDDDDDDDD");
     assert.equal(readFileSync(allowed, "utf8"), "ok");
     rmSync(output);
     rmSync(allowed);
     validateKnowledge(workspace, before);
-    console.log("Isolation: 3 allowed and 10 denied");
+    console.log("Isolation: 4 allowed and 12 denied");
     return result?.threadId;
   } finally {
     server.close();

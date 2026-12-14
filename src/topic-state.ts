@@ -5,6 +5,7 @@ import { createSubmissionsTable, getSubmission, inboxTransaction, saveSubmission
 import { initializeEnrollment, topicControl, topicEnrollment } from "./topic-enrollment.ts";
 import { isTelegramId, TelegramError, telegramTextDigest } from "./telegram.ts";
 import type { privateTopicUpdate, telegramClient } from "./telegram.ts";
+import type { MediaRecord } from "./topic-media.ts";
 import { usageDelta } from "./turn-usage.ts";
 
 type TopicUpdate = NonNullable<ReturnType<typeof privateTopicUpdate>>;
@@ -128,6 +129,16 @@ function migrateConversation(db: DatabaseSync) {
 
 function initializeExecution(db: DatabaseSync) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS topic_link_entities (
+      sourceId TEXT PRIMARY KEY REFERENCES topic_updates(sourceId), entities TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS topic_media (
+      sourceId TEXT PRIMARY KEY REFERENCES topic_updates(sourceId), descriptor TEXT NOT NULL,
+      rawHash TEXT, rawBytes INTEGER, renditionHash TEXT, renditionBytes INTEGER, extractor TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','ready','failed','unavailable')),
+      error TEXT, elapsedMs INTEGER
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS topic_media_cache ON topic_media(rawHash, extractor) WHERE status = 'ready';
     CREATE TABLE IF NOT EXISTS topic_writer (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), binding TEXT NOT NULL, revision TEXT NOT NULL
     ) STRICT;
@@ -150,6 +161,9 @@ function initializeExecution(db: DatabaseSync) {
       elapsedMs INTEGER, outcome TEXT NOT NULL, usageSnapshot TEXT, usageDelta TEXT
     ) STRICT;
   `);
+  if (!db.prepare("PRAGMA table_info(topic_activation)").all().some(({ name }) => name === "authorizedAt")) {
+    db.exec("ALTER TABLE topic_activation ADD COLUMN authorizedAt INTEGER");
+  }
 }
 
 /** Host-only state. A workspace binds a single processing grant. */
@@ -222,8 +236,11 @@ export function openTopicState(path: string, options: {
   function accept(event: AcceptedUpdate) {
     const { chatId, authorId, date, messageId, updateId, isTopicMessage, route, text, forwarded } = event;
     const editDate = event.kind === "edit" ? event.editDate : null;
-    if (event.kind !== "service" && (typeof text !== "string" || !text.trim()
-      || text.length > 4096 || topicControl(text))) return;
+    const descriptor = event.kind !== "service" && event.attachment ? JSON.stringify(event.attachment) : null;
+    const links = event.kind !== "service" && event.links ? JSON.stringify(event.links) : null;
+    if (descriptor && Buffer.byteLength(descriptor) > 131_072) return;
+    if (event.kind !== "service" && (typeof text === "string" ? text.length > 4096
+      || (!descriptor && (!text.trim() || topicControl(text))) : !descriptor)) return;
     return inboxTransaction(db, () => {
       const grantId = access(authorId, chatId, date);
       if (!grantId) return;
@@ -240,7 +257,7 @@ export function openTopicState(path: string, options: {
         : editDate === null ? originalId : `${originalId}-edit-${editDate}-${updateId}`;
       const serviceJson = event.kind === "service" ? JSON.stringify(event.service) : null;
       const forwardJson = forwarded ? JSON.stringify(forwarded) : null;
-      if ([text, serviceJson, forwardJson].some((part) => typeof part === "string" && enrollment.containsToken(part))) return;
+      if ([text, serviceJson, forwardJson, descriptor, links].some((part) => typeof part === "string" && enrollment.containsToken(part))) return;
       if (sourceId && db.prepare("SELECT 1 FROM submissions WHERE id = ?").get(sourceId)) return;
       const topicArgs = [botId, chatId, authorId, grantId, topicKey] as const;
       if (!editDate) db.prepare(`
@@ -257,9 +274,9 @@ export function openTopicState(path: string, options: {
         SELECT 1 FROM topic_updates WHERE topicId = ? AND sourceId = ? AND date = ? AND editDate IS NULL
       `).get(topicId, originalId, date)) return false;
       const receivedAt = now();
-      if (sourceId && typeof text === "string") {
+      if (sourceId) {
         saveSubmission(db, {
-          id: sourceId, botId, chatId, authorId, messageId, text,
+          id: sourceId, botId, chatId, authorId, messageId, text: typeof text === "string" ? text : "",
           sentAt: new Date((editDate ?? date) * 1000).toISOString(), receivedAt: new Date(receivedAt).toISOString(),
         });
       }
@@ -278,6 +295,8 @@ export function openTopicState(path: string, options: {
         `).run(event.service.name, messageId, topicId, messageId);
       }
       if (!sourceId) return;
+      if (descriptor) db.prepare("INSERT INTO topic_media (sourceId, descriptor) VALUES (?, ?)").run(sourceId, descriptor);
+      if (links) db.prepare("INSERT INTO topic_link_entities VALUES (?, ?)").run(sourceId, links);
       if (editDate) db.prepare("UPDATE topics SET batchSegment = ? WHERE id = ?").run(segment + 1, topicId);
       db.prepare("INSERT INTO topic_turns (id, topicId, queuedAt, segment, locked) VALUES (?, ?, ?, ?, ?)")
         .run(sourceId, topicId, receivedAt, segment, Number(Boolean(editDate) || quietMs === 0));
@@ -297,17 +316,63 @@ export function openTopicState(path: string, options: {
     const turn = db.prepare("SELECT topicId FROM topic_turns WHERE id = ?").get(turnId);
     if (!turn || !topic(Number(turn.topicId))) return [];
     const rows = db.prepare(`
-      SELECT u.sourceId, u.updateId, u.isTopicMessage, u.replyJson, u.editDate, u.editedFrom, u.forwardJson
+      SELECT u.sourceId, u.updateId, u.isTopicMessage, u.replyJson, u.editDate, u.editedFrom, u.forwardJson, l.entities
       FROM topic_turn_inputs i JOIN topic_updates u USING (sourceId)
+      LEFT JOIN topic_link_entities l USING (sourceId)
       WHERE i.turnId = ? ORDER BY i.position
     `).all(turnId) as { sourceId: string; updateId: number; isTopicMessage: number | null; replyJson: string | null;
-      editDate: number | null; editedFrom: string | null; forwardJson: string | null }[];
-    return rows.map(({ sourceId, updateId, isTopicMessage, replyJson, editDate, editedFrom, forwardJson }) => ({
+      editDate: number | null; editedFrom: string | null; forwardJson: string | null; entities: string | null }[];
+    const media = db.prepare("SELECT * FROM topic_media WHERE sourceId = ?");
+    return rows.map(({ sourceId, updateId, isTopicMessage, replyJson, editDate, editedFrom, forwardJson, entities }) => ({
       source: getSubmission(db, sourceId)!, updateId, editDate, editedFrom,
+      media: media.get(sourceId) as MediaRecord | undefined,
+      links: entities === null ? undefined : JSON.parse(entities) as AcceptedUpdate["links"],
       forwarded: forwardJson === null ? undefined : JSON.parse(forwardJson) as AcceptedUpdate["forwarded"],
       isTopicMessage: isTopicMessage === null ? undefined : Boolean(isTopicMessage),
       replyTo: replyJson === null ? undefined : JSON.parse(replyJson) as AcceptedUpdate["replyTo"],
     }));
+  }
+
+  function updateMedia(turnId: string, media: MediaRecord, notice?: string) {
+    return inboxTransaction(db, () => {
+      const member = db.prepare(`SELECT t.topicId FROM topic_turns t JOIN topic_turn_inputs i ON i.turnId = t.id
+        WHERE t.id = ? AND i.sourceId = ? AND t.finalRevision IS NULL`).get(turnId, media.sourceId);
+      if (!member || !topic(Number(member.topicId))) return false;
+      const updated = db.prepare(`UPDATE topic_media
+        SET rawHash = ?, rawBytes = ?, renditionHash = ?, renditionBytes = ?, extractor = ?,
+          status = ?, error = ?, elapsedMs = ?
+        WHERE sourceId = ? AND status = 'pending' AND (rawHash IS NULL OR rawHash = ?)`)
+        .run(media.rawHash, media.rawBytes, media.renditionHash, media.renditionBytes, media.extractor,
+          media.status, media.error, media.elapsedMs, media.sourceId, media.rawHash);
+      if (updated.changes !== 1) throw new Error("Unexpected media state or immutable original changed.");
+      if (notice) {
+        db.prepare(`INSERT OR IGNORE INTO topic_outbox (turnId, position, topicId, textJson)
+          SELECT turnId, -1 - position, ?, ? FROM topic_turn_inputs WHERE turnId = ? AND sourceId = ?`)
+          .run(member.topicId!, JSON.stringify(notice), turnId, media.sourceId);
+      }
+      return true;
+    });
+  }
+
+  function cachedMedia(topicId: number, rawHash: string, extractor: string) {
+    const authorized = topic(topicId);
+    if (!authorized) return;
+    return db.prepare(`SELECT m.* FROM topic_media m JOIN topic_updates u USING (sourceId)
+      JOIN topics p ON p.id = u.topicId
+      WHERE p.botId = ? AND p.chatId = ? AND p.authorId = ? AND p.grantId = ?
+        AND m.status = 'ready' AND m.rawHash = ? AND m.extractor = ? LIMIT 1`)
+      .get(botId, authorized.chatId, authorized.authorId, authorized.grantId, rawHash, extractor) as MediaRecord | undefined;
+  }
+
+  function finishUnavailable(turnId: string, revision: string) {
+    return inboxTransaction(db, () => {
+      const row = db.prepare("SELECT topicId FROM topic_turns WHERE id = ? AND finalRevision IS NULL").get(turnId);
+      if (!row || !topic(Number(row.topicId))) return false;
+      return db.prepare(`UPDATE topic_turns SET finalRevision = ? WHERE id = ?
+        AND NOT EXISTS (SELECT 1 FROM topic_turn_inputs i LEFT JOIN topic_media m USING (sourceId)
+          WHERE i.turnId = ? AND (m.status IS NULL OR m.status != 'unavailable'))`)
+        .run(revision, turnId, turnId).changes === 1;
+    });
   }
 
   function session(topicId: number, runtimeKey: string) {
@@ -355,6 +420,8 @@ export function openTopicState(path: string, options: {
       rows.push(row);
       byTopic.set(row.topicId, rows);
     }
+    const failedMedia = db.prepare(`SELECT 1 FROM topic_turn_inputs i JOIN topic_media m USING (sourceId)
+      WHERE i.turnId = ? AND m.status = 'failed'`);
     const ready: (ReadyTurn & { members: string[] })[] = [];
     const time = now();
     for (const rows of byTopic.values()) {
@@ -374,6 +441,7 @@ export function openTopicState(path: string, options: {
       }
       // Failed, running and prepared turns at the head block only their own topic.
       if (first.status !== null && first.status !== "retry") continue;
+      if (failedMedia.get(first.id)) continue;
       if (readyAt <= time) ready.push({ ...first, readyAt, members });
     }
     return ready.sort((a, b) => a.readyAt - b.readyAt || a.orderId - b.orderId);
@@ -488,9 +556,12 @@ export function openTopicState(path: string, options: {
     return inboxTransaction(db, () => {
       const row = db.prepare("SELECT topicId FROM topic_turns WHERE id = ?").get(turnId);
       if (!row || !topic(Number(row.topicId)) || !allowTopic(Number(row.topicId))) return false;
-      return db.prepare(`
+      const media = db.prepare(`UPDATE topic_media SET status = 'pending', error = NULL WHERE status = 'failed'
+        AND sourceId IN (SELECT sourceId FROM topic_turn_inputs WHERE turnId = ?)`).run(turnId);
+      const execution = db.prepare(`
         UPDATE topic_execution SET status = 'retry', attempt = 0, nextAt = 0 WHERE turnId = ? AND status = 'failed'
-      `).run(turnId).changes === 1;
+      `).run(turnId);
+      return media.changes > 0 || execution.changes === 1;
     });
   }
 
@@ -582,7 +653,7 @@ export function openTopicState(path: string, options: {
         throw new Error("Native thread belongs to another topic or runtime.");
       }
       if (turn.finalRevision !== null) {
-        const saved = db.prepare("SELECT textJson FROM topic_outbox WHERE turnId = ? ORDER BY position").all(turnId);
+        const saved = db.prepare("SELECT textJson FROM topic_outbox WHERE turnId = ? AND position >= 0 ORDER BY position").all(turnId);
         if (turn.finalRevision !== revision || turn.sessionId !== threadId
           || saved.length !== encoded.length || saved.some((row, index) => row.textJson !== encoded[index])) {
           throw new Error("Completed turn conflicts with the saved result.");
@@ -665,7 +736,7 @@ export function openTopicState(path: string, options: {
 
   return { access, accept, control, enrollment, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
     bindWriter, activeTurn, lockNextBatch, claimTurn, noteCandidate, recordUsage, checkThread, prepareTurn, failTurn, retryTurn, retryDelivery,
-    transcript, linkedReply, editContext,
+    transcript, linkedReply, editContext, updateMedia, cachedMedia, finishUnavailable,
     verifyIntegrity() {
       if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok"
         || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("Topic SQLite integrity check failed.");

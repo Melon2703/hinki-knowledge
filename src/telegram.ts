@@ -32,6 +32,41 @@ export function privateMessage(update: unknown) {
   return { ...envelope, replyTo };
 }
 
+export const attachmentLimit = 16_000_000;
+export type TelegramAttachment = {
+  kind: string;
+  fileId?: string;
+  uniqueId?: string;
+  size?: number;
+  filename?: string;
+  mime?: string;
+  duration?: number;
+  mediaGroup?: string;
+  metadata: unknown;
+};
+
+function attachmentOf(message: Record<string, unknown>): TelegramAttachment | undefined {
+  const kind = ["animation", "audio", "document", "paid_media", "photo", "sticker", "video",
+    "video_note", "voice", "contact", "dice", "game", "poll", "venue", "location", "story"]
+    .find((key) => Object.hasOwn(message, key));
+  if (!kind) return;
+  const metadata = message[kind];
+  const variants = Array.isArray(metadata) ? metadata : [metadata];
+  const file = variants.filter(isRecord).reduce<Record<string, unknown> | undefined>((best, item) => {
+    const area = (image: Record<string, unknown>) => Number(image.width ?? 0) * Number(image.height ?? 0);
+    return !best || area(item) > area(best) ? item : best;
+  }, undefined);
+  return {
+    kind, metadata, fileId: typeof file?.file_id === "string" ? file.file_id : undefined,
+    uniqueId: typeof file?.file_unique_id === "string" ? file.file_unique_id : undefined,
+    size: isTelegramId(file?.file_size) ? file.file_size : undefined,
+    filename: typeof file?.file_name === "string" ? file.file_name : undefined,
+    mime: typeof file?.mime_type === "string" ? file.mime_type : undefined,
+    duration: isTelegramId(file?.duration) ? file.duration : undefined,
+    mediaGroup: typeof message.media_group_id === "string" ? message.media_group_id : undefined,
+  };
+}
+
 export type TopicRoute = { chatId: number; threadId: number | null };
 
 function threadOf(message: Record<string, unknown>) {
@@ -50,13 +85,27 @@ function replyReference(message: unknown) {
   const version = isTelegramId(message.edit_date) ? message.edit_date : undefined;
   return {
     chatId: message.chat.id, threadId, messageId: message.message_id,
-    ...(version === undefined ? {} : { editDate: version, textDigest: telegramTextDigest(message.text) }),
+    ...(version === undefined ? {} : { editDate: version, textDigest: telegramTextDigest(message.text ?? message.caption) }),
     senderId: message.from.id, isBot: message.from.is_bot,
   };
 }
 
 export function telegramTextDigest(text: unknown) {
   if (typeof text === "string") return createHash("sha256").update(JSON.stringify(text)).digest("hex");
+}
+
+type LinkEntity = { type: "url" | "text_link"; offset: number; length: number; url?: string };
+
+function linkEntities(value: unknown): LinkEntity[] | undefined {
+  if (!Array.isArray(value)) return;
+  const links = value.flatMap<LinkEntity>((entity) => {
+    if (!isRecord(entity) || (entity.type !== "url" && entity.type !== "text_link")
+      || !Number.isSafeInteger(entity.offset) || Number(entity.offset) < 0 || !isTelegramId(entity.length)) return [];
+    if (entity.type === "text_link" && (typeof entity.url !== "string" || entity.url.length > 4096)) return [];
+    return [{ type: entity.type, offset: Number(entity.offset), length: entity.length,
+      ...(entity.type === "text_link" ? { url: entity.url as string } : {}) }];
+  });
+  if (links.length) return links;
 }
 
 function topicService(message: Record<string, unknown>) {
@@ -88,6 +137,9 @@ export function privateTopicUpdate(update: unknown) {
     isTopicMessage: typeof message.is_topic_message === "boolean" ? message.is_topic_message : undefined,
     replyTo: replyReference(message.reply_to_message),
     forwarded,
+    text: envelope.text ?? message.caption,
+    attachment: attachmentOf(message),
+    links: linkEntities(envelope.text === undefined ? message.caption_entities : message.entities),
   };
   if (edited) {
     const editDate = message.edit_date;
@@ -95,11 +147,10 @@ export function privateTopicUpdate(update: unknown) {
     return { kind: "edit" as const, ...routed, editDate };
   }
   if (service) return { kind: "service" as const, ...routed, service };
-  const attachment = ["animation", "audio", "document", "paid_media", "photo", "sticker", "video",
-    "video_note", "voice", "contact", "dice", "game", "poll", "venue", "location", "story"]
-    .some((key) => Object.hasOwn(message, key));
-  return { kind: "message" as const, ...routed, attachment };
+  return { kind: "message" as const, ...routed };
 }
+
+export class MediaSizeError extends Error {}
 
 export class TelegramError extends Error {
   readonly code: number;
@@ -116,7 +167,7 @@ export type ReplyOptions = { forceReply?: boolean };
 
 export function telegramClient(token: string) {
   async function call(
-    method: "getUpdates" | "sendMessage" | "sendChatAction" | "getMe" | "getWebhookInfo",
+    method: "getUpdates" | "sendMessage" | "sendChatAction" | "getMe" | "getWebhookInfo" | "getFile",
     body: Record<string, unknown>,
     timeout: number,
     signal: AbortSignal,
@@ -158,6 +209,41 @@ export function telegramClient(token: string) {
   }
 
   return {
+    async downloadAttachment(attachment: TelegramAttachment, signal: AbortSignal, authorized: () => boolean) {
+      if (!attachment.fileId || !attachment.uniqueId || !authorized()) throw new Error("Attachment unavailable.");
+      const result = await call("getFile", { file_id: attachment.fileId }, 10_000, signal);
+      if (!isRecord(result) || result.file_unique_id !== attachment.uniqueId || !authorized()
+        || typeof result.file_path !== "string"
+        || !result.file_path.split("/").every((part) => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))) {
+        throw new Error("Invalid Telegram attachment reference.");
+      }
+      if (isTelegramId(result.file_size) && result.file_size > attachmentLimit) throw new MediaSizeError();
+      const response = await fetch(`https://api.telegram.org/file/bot${token}/${result.file_path}`, {
+        redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new TelegramError(response.status);
+      }
+      const reader = response.body.getReader();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!authorized()) throw new Error("Attachment authorization expired.");
+          size += value.length;
+          if (size > attachmentLimit) throw new MediaSizeError();
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      const expected = [attachment.size, result.file_size].filter(isTelegramId);
+      if (!size || expected.some((length) => length !== size)) throw new Error("Incomplete Telegram attachment.");
+      return Buffer.concat(chunks, size);
+    },
     async getUpdates(offset: number | undefined, timeout: number, signal: AbortSignal, topics = false) {
       const result = await call("getUpdates", {
         offset, timeout, allowed_updates: topics ? ["message", "edited_message"] : ["message"],

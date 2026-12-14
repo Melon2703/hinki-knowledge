@@ -112,7 +112,7 @@ export async function serveTopics(telegram: ReturnType<typeof telegramClient>, s
       await delay(250, undefined, { signal });
     }
   }
-  const tasks = [pollTopicIntake(telegram, state, signal, enrollmentEnabled)];
+  const tasks = [pollTopicIntake(telegram, state, signal, enrollmentEnabled, worker !== undefined)];
   if (worker) tasks.push(processQueue(worker));
   const results = await Promise.allSettled(tasks.map(async (task) => {
     try { await task; }

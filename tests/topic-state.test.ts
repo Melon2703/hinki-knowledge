@@ -11,7 +11,7 @@ import { receive } from "../src/bot.ts";
 import { openInbox } from "../src/inbox.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
-import { privateTopicUpdate, telegramClient } from "../src/telegram.ts";
+import { MediaSizeError, privateTopicUpdate, telegramClient } from "../src/telegram.ts";
 
 const botId = 42;
 const user = 5_000_000_001;
@@ -428,9 +428,9 @@ test("pending enrollment and separate versioned consents stay outside the archiv
       pending(12, "/start malformed")],
     [pending(20, start(invite.link)), pending(20, start(invite.link)),
       fixture(21, 10, { text: invite.link }), pending(22, "STILL_PENDING")],
-    [pending(23, "/consent_cloud_v1"), pending(26, "/consent_sources_v1")],
-    [pending(31, "/consent_cloud_v1"), pending(33, "NEVER_SEND_TO_CODEX"), pending(34, "/start"),
-      pending(35, "/consent_sources_v1"), pending(36, "/start")],
+    [pending(23, "/consent_cloud_v2"), pending(26, "/consent_sources_v2")],
+    [pending(31, "/consent_cloud_v2"), pending(33, "NEVER_SEND_TO_CODEX"), pending(34, "/start"),
+      pending(35, "/consent_sources_v2"), pending(36, "/start")],
     Array.from({ length: 7 }, (_, index) => pending(40 + index, "/start malformed")),
   ];
   await pollTopicIntake({
@@ -448,8 +448,8 @@ test("pending enrollment and separate versioned consents stay outside the archiv
   }, state, AbortSignal.any([stop.signal, signal()]));
   assert.equal(new Set(notices.slice(0, 3).map(({ text }) => text)).size, 1);
   assert.equal(notices.every(({ chatId, text }) => chatId === other && !text.includes("?start=")), true);
-  assert.ok(notices.some(({ text }) => text.includes("/consent_sources_v1")));
-  assert.ok(notices.some(({ text }) => text.includes("/consent_cloud_v1")));
+  assert.ok(notices.some(({ text }) => text.includes("/consent_sources_v2")));
+  assert.ok(notices.some(({ text }) => text.includes("/consent_cloud_v2")));
   assert.ok(notices.some(({ text }) => text.includes("Согласия сохранены")));
   assert.equal(notices.length, 11 + 5);
   assert.equal(state.access(other, other), undefined);
@@ -459,7 +459,7 @@ test("pending enrollment and separate versioned consents stay outside the archiv
   assert.equal(reader.prepare("SELECT count(*) AS n FROM submissions").get()?.n, 0);
   const evidence = reader.prepare("SELECT command, messageId, promptMessageId FROM topic_consents ORDER BY rowid").all();
   assert.deepEqual(evidence.map((row) => [row.command, row.messageId, row.promptMessageId]), [
-    ["/consent_sources_v1", 26, 24], ["/consent_cloud_v1", 31, 30],
+    ["/consent_sources_v2", 26, 24], ["/consent_cloud_v2", 31, 30],
   ]);
   assert.deepEqual(state.enrollment.list().map(({ status, consents }) => [status, consents]),
     [["expired", 0], ["revoked", 0], ["enrolled", 2]]);
@@ -480,11 +480,11 @@ test("expert processing requires both consents, owner activation and post-activa
   assert.ok(first?.prompt);
   assert.equal(owner.enrollment.activate(invite.id), false);
   state.enrollment.notePrompt(other, other, 10, first.prompt, 2);
-  const next = command(3, "/consent_sources_v1");
+  const next = command(3, "/consent_sources_v2");
   assert.ok(next?.prompt);
   state.enrollment.notePrompt(other, other, 10, next.prompt, 4);
   assert.equal(owner.enrollment.activate(invite.id), false);
-  command(5, "/consent_cloud_v1");
+  command(5, "/consent_cloud_v2");
   assert.equal(state.access(other, other), undefined);
   assert.equal(state.enrollment.activate(invite.id), true);
   assert.equal(state.enrollment.activate(invite.id), false);
@@ -494,6 +494,99 @@ test("expert processing requires both consents, owner activation and post-activa
   assert.equal(owner.access(other, other), undefined);
   now += 1000;
   assert.equal(state.access(other, other, cutoff + 1), invite.id);
+
+  // Reopen a disposable database with the previous activation schema and consent versions.
+  const beforeUpgrade = new DatabaseSync(path);
+  try {
+    beforeUpgrade.exec(`
+      ALTER TABLE topic_activation DROP COLUMN authorizedAt;
+      UPDATE topic_consents SET command = replace(command, '_v2', '_v1');
+      UPDATE topic_consent_prompts SET command = replace(command, '_v2', '_v1');
+    `);
+  } finally { beforeUpgrade.close(); }
+  const upgraded = openTopicState(path, { botId, grantFor: () => undefined, expertProcessing: true, now: () => now });
+  t.after(() => upgraded.close());
+  assert.equal(upgraded.access(other, other), undefined);
+  assert.equal(owner.enrollment.activate(invite.id), false);
+  now += 60_000;
+  const sources = command(6, "/start");
+  assert.ok(sources?.prompt);
+  state.enrollment.notePrompt(other, other, 10, sources.prompt, 7);
+  const cloud = command(8, "/consent_sources_v2");
+  assert.ok(cloud?.prompt);
+  state.enrollment.notePrompt(other, other, 10, cloud.prompt, 9);
+  command(10, "/consent_cloud_v2");
+  assert.equal(upgraded.access(other, other), undefined);
+  assert.equal(upgraded.enrollment.activate(invite.id), true);
+  assert.equal(upgraded.enrollment.activation()?.approvedAt, cutoff * 1000 + 500);
+  const newCutoff = Math.floor(now / 1000);
+  assert.equal(upgraded.access(other, other, newCutoff), undefined);
+  assert.equal(upgraded.access(other, other, newCutoff + 1), invite.id);
   assert.equal(owner.enrollment.revokeAccess(invite.id), true);
-  assert.equal(state.access(other, other, cutoff + 1), undefined);
+  assert.equal(upgraded.access(other, other, newCutoff + 1), undefined);
+});
+
+test("media intake acknowledges only after retaining the descriptor, exact caption and hidden link", async (t) => {
+  const { open } = setup(t);
+  const state = open();
+  const controller = new AbortController();
+  const first = fixture(800, 12, {
+    text: undefined, caption: "Ссылка", caption_entities: [{ type: "text_link", offset: 0, length: 6, url: "https://example.test/a?x=%2F" }],
+    voice: { file_id: "fixture-voice", file_unique_id: "fixture-bytes", file_size: 120, duration: 6, mime_type: "audio/ogg" },
+  });
+  const unauthorized = fixture(801, 12, {
+    ...first.message, message_id: 801, from: { id: other, is_bot: false }, chat: { id: other, type: "private" },
+  });
+  await pollTopicIntake({
+    async getUpdates(offset) {
+      if (offset === undefined) return [first, first, unauthorized];
+      assert.equal(offset, unauthorized.update_id + 1);
+      const [turn] = state.pendingTurns();
+      assert.equal(state.pendingTurns().length, 1);
+      const [input] = state.turnInputs(turn.id);
+      assert.equal(input.source.text, "Ссылка");
+      assert.equal(input.links?.[0].url, "https://example.test/a?x=%2F");
+      assert.equal(input.media?.status, "pending");
+      assert.equal(JSON.parse(input.media!.descriptor).uniqueId, "fixture-bytes");
+      controller.abort();
+      return [];
+    },
+    async replyToTopic() { assert.fail("Intake cannot send a media success reply."); },
+  }, state, controller.signal, false, true);
+});
+
+test("Telegram attachment download bounds the trusted route and checks access after getFile", async (t) => {
+  const download = telegramClient("42:fixture").downloadAttachment;
+  const descriptor = { kind: "voice", fileId: "fixture", uniqueId: "fixture-unique", metadata: {} };
+  let calls = 0;
+  let path = "voice/file_1.oga";
+  let active = true;
+  let revoke = false;
+  let declaredSize = 3;
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    calls++;
+    assert.equal(options.redirect, "error");
+    assert.equal(new URL(url).hostname, "api.telegram.org");
+    if (url.endsWith("/getFile")) {
+      if (revoke) active = false;
+      return Response.json({ ok: true, result: { file_path: path, file_unique_id: descriptor.uniqueId, file_size: declaredSize } });
+    }
+    assert.match(url, /\/file\/bot42:fixture\/voice\/file_1\.oga$/);
+    return new Response(Buffer.from([1, 2, 3]));
+  });
+  assert.deepEqual(await download({ ...descriptor, size: 3 }, signal(), () => active), Buffer.from([1, 2, 3]));
+  assert.equal(calls, 2);
+  path = "voice/../file.oga";
+  await assert.rejects(download(descriptor, signal(), () => active), /Invalid Telegram attachment/);
+  assert.equal(calls, 3);
+  path = "voice/file_1.oga";
+  declaredSize = 20_000_000;
+  await assert.rejects(download(descriptor, signal(), () => active), MediaSizeError);
+  assert.equal(calls, 4);
+  declaredSize = 4;
+  await assert.rejects(download(descriptor, signal(), () => active), /Incomplete Telegram attachment/);
+  assert.equal(calls, 6);
+  revoke = true;
+  await assert.rejects(download(descriptor, signal(), () => active), /Invalid Telegram attachment/);
+  assert.equal(calls, 7);
 });

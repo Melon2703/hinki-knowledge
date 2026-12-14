@@ -5,6 +5,7 @@ import { createCodexRuntime, resolveCodexSettings } from "./codex-runtime.ts";
 import { initializeRuntimeWorkspace, openRuntimeWorkspace } from "./runtime-workspace.ts";
 import type { RuntimeScope } from "./runtime-workspace.ts";
 import { TelegramError, isTelegramId } from "./telegram.ts";
+import { createMediaPreparer } from "./topic-media.ts";
 import { openTopicState } from "./topic-state.ts";
 import { topicPromptVersion, withTopicWorker } from "./topic-worker.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "./topic-checkpoint.ts";
@@ -27,6 +28,13 @@ function inspect(path: string) {
       FROM topic_turns t JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON e.turnId = t.id
       ORDER BY t.rowid DESC LIMIT 100
     `).all());
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_media'").get()) {
+      console.table(db.prepare(`
+        SELECT i.turnId, m.sourceId, m.status, m.error, m.rawBytes, m.elapsedMs
+        FROM topic_media m JOIN topic_turn_inputs i USING (sourceId)
+        ORDER BY m.rowid DESC LIMIT 100
+      `).all());
+    }
     console.log(JSON.stringify(db.prepare(`
       SELECT turnId, attempt, batchSize, queueMs, elapsedMs, outcome, usageSnapshot, usageDelta
       FROM topic_attempt_metrics ORDER BY rowid DESC LIMIT 100
@@ -157,6 +165,10 @@ async function main() {
         authorId: grant.authorId, grantId: grant.grantId,
         runtimeKey: `codex-sdk-0.177.4-${settings.model}-${settings.modelReasoningEffort}-${topicPromptVersion}-${context}-${grant.from}`,
         inlineContext: context === "inline", statusTransport: telegram, delayNoticeMs,
+        prepareMedia: telegram && createMediaPreparer(workspace, telegram.downloadAttachment, {
+          ffmpeg: process.env.HINKI_FFMPEG, whisper: process.env.HINKI_WHISPER_CLI, model: process.env.HINKI_WHISPER_MODEL,
+          pdfInfo: process.env.HINKI_PDFINFO, pdfToText: process.env.HINKI_PDFTOTEXT, pandoc: process.env.HINKI_PANDOC,
+        }),
         interruptedWritersStopped: action === "recover-running",
       }, async (worker) => {
         if (action === "recover-running") return;
@@ -176,7 +188,7 @@ async function main() {
 
 await main().catch((error: unknown) => {
   if (error instanceof TelegramError) console.error(error.message);
-  else if (error instanceof Error && /^(?:Set the absolute|Pass the absolute|No eligible|No initialized|Configure the|Another process|Unsafe (?:saved reply|prepared reply|service lease file|topic database file|legacy database file|bot registry file)|Invalid (?:topic|Codex)|Unexpected (?:Codex|knowledge|local knowledge)|Knowledge (?:work tree|Git operation)|Protected files changed|Authorization changed|Official isolated|The pinned|Telegram (?:bot belongs|service configuration)|Verify (?:Telegram|all former)|This Telegram bot|Expert legacy cutover|Enable onboarding|This expert workspace|Expert activation requires|Restored scope|Reconcile live|Check Telegram|Codex (?:access|execution)|Interrupted (?:Codex|turn)|The processing grant|SQLite and knowledge|Recover the interrupted|Checkpoint (?:scope|Git|SQLite)|Workspace belongs|Unknown topic)/.test(error.message)) {
+  else if (error instanceof Error && /^(?:Set the absolute|Pass the absolute|No eligible|No initialized|Configure the|Another process|Unsafe (?:saved reply|prepared reply|service lease file|topic database file|legacy database file|bot registry file)|Invalid (?:topic|Codex)|Unexpected (?:Codex|knowledge|local knowledge)|Knowledge (?:work tree|Git operation)|Protected files changed|Authorization changed|Official isolated|The pinned|Telegram (?:bot belongs|service configuration)|Verify (?:Telegram|all former)|This Telegram bot|Expert legacy cutover|Enable onboarding|This expert workspace|Expert activation requires|Restored scope|Reconcile live|Check Telegram|Codex (?:access|execution)|Interrupted (?:Codex|turn)|The processing grant|SQLite and knowledge|Media bytes do not match|Media rendition provenance|Media projection changed|Unexpected media state|Recover the interrupted|Checkpoint (?:scope|Git|SQLite)|Workspace belongs|Unknown topic)/.test(error.message)) {
     console.error(error.message);
   } else console.error("Topic service stopped. Inspect runtime configuration, storage integrity and interrupted work.");
   process.exitCode = 1;

@@ -20,8 +20,14 @@ export const knowledgeDirectories = ["places", "routes", "expertise"] as const;
 export const sourceId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$/);
 export type RuntimeScope = "synthetic" | `expert:${string}`;
 const scopeSchema = z.string().regex(/^(synthetic|expert:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/);
-const sourceSchema = z.strictObject({ scope: scopeSchema, id: sourceId, text: z.string() });
-export type ScopedSource = { scope: RuntimeScope; id: string; text: string };
+const sourceSchema = z.strictObject({
+  scope: scopeSchema, id: sourceId, text: z.string(),
+  links: z.array(z.strictObject({
+    type: z.enum(["url", "text_link"]), offset: z.number().int().nonnegative(),
+    length: z.number().int().positive(), url: z.string().optional(),
+  })).optional(),
+});
+export type ScopedSource = z.infer<typeof sourceSchema> & { scope: RuntimeScope };
 
 export type RuntimeWorkspace = ReturnType<typeof layout>;
 
@@ -171,12 +177,16 @@ function sourcePath(workspace: RuntimeWorkspace, id: string) {
   return join(workspace.sources, createHash("sha256").update(sourceId.parse(id)).digest("hex") + ".json");
 }
 
-export function readProjectedSource(workspace: RuntimeWorkspace, id: string) {
+export function readProjectedSourceRecord(workspace: RuntimeWorkspace, id: string) {
   directory(workspace.sources);
   const text = decodeUtf8(readRegularFile(sourcePath(workspace, id), 1_048_576));
   const source = sourceSchema.parse(JSON.parse(text));
   if (source.scope !== workspace.scope || source.id !== id) throw Error("Source identity or scope does not match");
-  return source.text;
+  return source;
+}
+
+export function readProjectedSource(workspace: RuntimeWorkspace, id: string) {
+  return readProjectedSourceRecord(workspace, id).text;
 }
 
 export function projectSource(workspace: RuntimeWorkspace, source: ScopedSource) {
@@ -192,7 +202,10 @@ export function projectSource(workspace: RuntimeWorkspace, source: ScopedSource)
     linkSync(staging, path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    if (readProjectedSource(workspace, source.id) !== source.text) throw Error("Source version is immutable");
+    const existing = readProjectedSourceRecord(workspace, source.id);
+    if (existing.text !== source.text || JSON.stringify(existing.links) !== JSON.stringify(source.links)) {
+      throw Error("Source version is immutable");
+    }
   } finally {
     unlinkSync(staging);
   }

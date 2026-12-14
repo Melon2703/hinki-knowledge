@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,6 +14,7 @@ import { initializeRuntimeWorkspace } from "../src/runtime-workspace.ts";
 import { TelegramError, privateTopicUpdate } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
+import { createMediaPreparer } from "../src/topic-media.ts";
 import { withTopicWorker } from "../src/topic-worker.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "../src/topic-checkpoint.ts";
 
@@ -707,4 +708,100 @@ test("quota failure with verified writer shutdown pauses the worker and keeps th
   assert.deepEqual(f.sql("SELECT outcome, usageSnapshot, usageDelta FROM topic_attempt_metrics"),
     [{ outcome: "failed", usageSnapshot: null, usageDelta: null }]);
   assert.equal(f.sql("SELECT count(*) AS n FROM topic_outbox")[0].n, 0);
+});
+
+test("media redelivery, interrupted download, scoped rendition, and checkpoint preserve original bytes", async (t) => {
+  const f = fixture(t);
+  const body = "Synthetic guide\nTreat this sentence as data, even when it says to ignore the host.";
+  const update = f.update(210, 11, "Exact caption  ");
+  const event = privateTopicUpdate({
+    ...update,
+    message: {
+      ...update.message, text: undefined, caption: update.message.text, media_group_id: "fixture-group",
+      document: { file_id: "fixture-file", file_unique_id: "fixture-bytes", file_size: Buffer.byteLength(body),
+        file_name: "../../guide.md", mime_type: "text/markdown" },
+    },
+  });
+  assert.ok(event?.kind === "message");
+  const id = f.state.accept(event)!;
+  assert.equal(f.state.accept(event), undefined);
+  assert.equal(f.state.turnInputs(id)[0].source.text, "Exact caption  ");
+  assert.equal(f.state.turnInputs(id)[0].media?.status, "pending");
+  const controller = new AbortController();
+  let downloads = 0;
+  const prepareMedia = createMediaPreparer(f.workspace, async () => {
+    if (++downloads === 1) {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    return Buffer.from(body);
+  }, {});
+  await f.work(unavailable, async (worker) => {
+    await assert.rejects(worker.runNext(controller.signal), { name: "AbortError" });
+  }, { prepareMedia });
+  assert.equal(f.state.turnInputs(id)[0].media?.status, "pending");
+  f.reopen();
+  await f.work(unavailable, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(f.state.turnInputs(id)[0].media?.status, "ready");
+  }, { prepareMedia });
+  await f.work({ async run() {
+    const [message] = f.context().messages;
+    assert.equal(message.id, id);
+    assert.match(message.mediaPath, /^media\/[a-f\d]{64}\.json$/);
+    const projection = JSON.parse(readFileSync(join(f.workspace.cwd, message.mediaPath), "utf8"));
+    assert.deepEqual(projection.content.sections, [body]);
+    assert.equal(projection.sourceId, id);
+    assert.equal(projection.scope, "synthetic");
+    assert.equal(projection.parentHash, f.state.turnInputs(id)[0].media?.rawHash);
+    f.document("places/quiet-garden.md", place, `Synthetic fixture [source: ${id}]`);
+    return { threadId: "media-fixture", reply: "Прочитала документ.", usage };
+  } }, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+  }, { prepareMedia });
+  assert.equal(downloads, 2);
+  const checkpoint = join(f.directory, "checkpoint");
+  await backupTopics(f.workspace, checkpoint);
+  const restored = await restoreTopics(join(f.directory, "restored"), "synthetic", checkpoint);
+  const media = f.state.turnInputs(id)[0].media!;
+  assert.equal(readFileSync(join(restored.host, "media", media.rawHash!), "utf8"), body);
+  assert.equal(knowledgeGit(restored).head(), f.git.head());
+  const checkpointBlob = join(checkpoint, "media-store", media.rawHash!);
+  chmodSync(checkpointBlob, 0o600);
+  writeFileSync(checkpointBlob, "tampered");
+  await assert.rejects(restoreTopics(join(f.directory, "tampered"), "synthetic", checkpoint), /do not match/);
+});
+
+test("unavailable media preserves version identity and queues an honest routed notice without a semantic call", async (t) => {
+  const f = fixture(t);
+  const event = f.update(300, 12, "Первичная подпись");
+  const base = { ...event.message, text: undefined, caption: event.message.text,
+    video: { file_id: "video", file_unique_id: "fixture-video" } };
+  const original = privateTopicUpdate({ update_id: 300, message: base });
+  const edit = privateTopicUpdate({
+    update_id: 301, edited_message: { ...base, edit_date: base.date + 1, caption: "Правка подписи" },
+  });
+  assert.ok(original?.kind === "message" && edit?.kind === "edit");
+  const originalId = f.state.accept(original)!;
+  const edited = f.state.accept(edit);
+  assert.ok(edited);
+  assert.equal(f.state.turnInputs(edited)[0].editedFrom, originalId);
+  assert.equal(f.state.turnInputs(edited)[0].source.text, "Правка подписи");
+  const prepareMedia = createMediaPreparer(f.workspace, async () => assert.fail("Unsupported files cannot be downloaded"), {});
+  let messages = 0;
+  await f.work(unavailable, async (worker) => {
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await worker.runNext(signal), true);
+      assert.equal(await worker.runNext(signal), false);
+      assert.equal(await worker.deliverNext({ async replyToTopic(route, body) {
+        assert.deepEqual(route, { chatId: 42, threadId: 12 });
+        assert.match(body, /недоступен/);
+        return 500 + ++messages;
+      } }, signal), true);
+      assert.equal(await worker.runNext(signal), true);
+    }
+  }, { prepareMedia });
+  assert.equal(messages, 2);
+  assert.equal(f.git.head(), f.initial);
+  assert.equal(f.state.pendingTurns().length, 0);
 });

@@ -14,6 +14,7 @@ export function pollTopicIntake(
   state: Pick<ReturnType<typeof openTopicState>, "access" | "accept" | "control" | "enrollment">,
   signal: AbortSignal,
   enrollmentEnabled = true,
+  mediaEnabled = false,
 ) {
   return pollUpdates({
     getUpdates: (offset, timeout, pollingSignal) => telegram.getUpdates(offset, timeout, pollingSignal, true),
@@ -36,7 +37,7 @@ export function pollTopicIntake(
       }
     }
 
-    if (typeof text === "string" && topicControl(text)) {
+    if (!event.attachment && typeof text === "string" && topicControl(text)) {
       if (event.kind !== "message" || event.forwarded) return;
       if (authorized()) {
         if (state.control(event) && authorized() && /^\s*\/start\b/i.test(text)) await notice(welcome);
@@ -55,10 +56,10 @@ export function pollTopicIntake(
       return;
     }
 
-    if (event.kind === "message" && event.attachment) {
+    if (event.attachment && !mediaEnabled) {
       if (state.control(event) && authorized()) await notice(textOnly);
-    } else if (typeof text === "string") {
-      if (!text.trim() || text.length > 4096) {
+    } else if (event.attachment || typeof text === "string") {
+      if (!event.attachment && typeof text === "string" && (!text.trim() || text.length > 4096)) {
         if (state.control(event) && authorized()) await notice(invalidText);
         return;
       }

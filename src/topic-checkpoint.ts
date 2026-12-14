@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { knowledgeGit, knowledgeTreeId } from "./knowledge-git.ts";
 import { validateKnowledge } from "./knowledge-workspace.ts";
 import { getSubmission } from "./inbox.ts";
-import { canonicalRoot, decodeUtf8, initializeRuntimeWorkspace, readProjectedSource, readRegularFile } from "./runtime-workspace.ts";
+import { canonicalRoot, decodeUtf8, initializeRuntimeWorkspace, readProjectedSourceRecord, readRegularFile } from "./runtime-workspace.ts";
 import type { RuntimeScope, RuntimeWorkspace } from "./runtime-workspace.ts";
+import { mediaProjection, mediaStorePath, verifyMediaRecord } from "./topic-media.ts";
+import type { MediaRecord } from "./topic-media.ts";
 import { withWriterLock } from "./topic-worker.ts";
 
 export const topicDatabaseName = "stage13-topics.sqlite";
@@ -38,12 +40,37 @@ function verifyCheckpointState(workspace: RuntimeWorkspace, db: DatabaseSync) {
     throw new Error("SQLite and knowledge Git checkpoints differ.");
   }
   git.checkHistory();
+  const linkEntities = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_link_entities'").get()
+    ? db.prepare("SELECT entities FROM topic_link_entities WHERE sourceId = ?") : undefined;
   for (const file of readdirSync(workspace.sources)) {
     const projection = JSON.parse(decodeUtf8(readRegularFile(join(workspace.sources, file), 1_048_576)));
     const { id } = projection;
-    if (typeof id !== "string" || createHash("sha256").update(id).digest("hex") + ".json" !== file
-      || getSubmission(db, id)?.text !== readProjectedSource(workspace, id)) {
+    if (typeof id !== "string" || createHash("sha256").update(id).digest("hex") + ".json" !== file) {
+      throw new Error("Checkpoint projected source identity is invalid.");
+    }
+    const source = readProjectedSourceRecord(workspace, id);
+    if (getSubmission(db, id)?.text !== source.text || linkEntities?.get(id)?.entities !== JSON.stringify(source.links)) {
       throw new Error("Checkpoint projected original differs from SQLite.");
+    }
+  }
+  const projectedMedia = new Map<string, MediaRecord>();
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_media'").get()) {
+    const records = db.prepare("SELECT * FROM topic_media").all() as MediaRecord[];
+    for (const media of records) {
+      verifyMediaRecord(workspace, media);
+      if (media.status === "ready") {
+        projectedMedia.set(createHash("sha256").update(media.sourceId).digest("hex") + ".json", media);
+      }
+    }
+  }
+  const mediaDirectory = join(workspace.cwd, "media");
+  if (existsSync(mediaDirectory)) {
+    if (!lstatSync(mediaDirectory).isDirectory()) throw new Error("Unsafe media projection directory.");
+    for (const name of readdirSync(mediaDirectory)) {
+      const original = projectedMedia.get(name);
+      if (!original || !readRegularFile(join(mediaDirectory, name), 2_000_000).equals(mediaProjection(workspace, original))) {
+        throw new Error("Checkpoint media projection differs from its durable rendition.");
+      }
     }
   }
   return head;
@@ -71,6 +98,8 @@ export async function backupTopics(workspace: RuntimeWorkspace, destination: str
       checkedDatabase(join(target, topicDatabaseName)).close();
       copyDirectory(workspace.git, join(target, "knowledge.git"));
       copyDirectory(workspace.sources, join(target, "sources"));
+      if (existsSync(mediaStorePath(workspace))) copyDirectory(mediaStorePath(workspace), join(target, "media-store"));
+      if (existsSync(join(workspace.cwd, "media"))) copyDirectory(join(workspace.cwd, "media"), join(target, "media"));
       writeFileSync(join(target, "checkpoint.json"), JSON.stringify({ scope: workspace.scope, revision }) + "\n",
         { mode: 0o400, flag: "wx" });
     } finally { db.close(); }
@@ -93,6 +122,8 @@ export async function restoreTopics(destination: string, scope: RuntimeScope, ch
     rmSync(workspace.git, { recursive: true });
     copyDirectory(join(checkpoint, "knowledge.git"), workspace.git);
     copyDirectory(join(checkpoint, "sources"), workspace.sources);
+    if (existsSync(join(checkpoint, "media-store"))) copyDirectory(join(checkpoint, "media-store"), mediaStorePath(workspace));
+    if (existsSync(join(checkpoint, "media"))) copyDirectory(join(checkpoint, "media"), join(workspace.cwd, "media"));
     const git = knowledgeGit(workspace);
     if (git.head() !== meta.revision) throw new Error("Checkpoint Git revision differs from its manifest.");
     git.restore(meta.revision);
