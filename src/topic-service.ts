@@ -30,13 +30,13 @@ export async function withServiceLease<T>(work: () => Promise<T>) {
 }
 
 // Called under the shared service lease. A Telegram bot is reserved to one destination.
-export function reserveBot(workspace: RuntimeWorkspace, botId: number, legacyCutover = false) {
+export function reserveBot(workspace: RuntimeWorkspace, botId: number, legacyCutover = false, syntheticCutover = false) {
   const legacy = lstatSync(join(data, "inbox.sqlite"), { throwIfNoEntry: false });
   if (legacy) {
     if (!legacy.isFile() || legacy.nlink !== 1) throw new Error("Unsafe legacy database file.");
     const db = new DatabaseSync(join(data, "inbox.sqlite"), { readOnly: true });
     try {
-      if (db.prepare("SELECT 1 FROM submissions WHERE botId = ? LIMIT 1").get(botId) && !legacyCutover) {
+      if (db.prepare("SELECT 1 FROM submissions WHERE botId = ? LIMIT 1").get(botId) && !legacyCutover && !syntheticCutover) {
         throw new Error("This Telegram bot appears in the legacy inbox. Use a disposable bot or authorize expert cutover.");
       }
     } finally { db.close(); }
@@ -52,6 +52,24 @@ export function reserveBot(workspace: RuntimeWorkspace, botId: number, legacyCut
         || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("Expert legacy cutover archive failed integrity checks.");
     } finally { db.close(); }
   }
+  if (syntheticCutover) {
+    const archive = join(workspace.host, "legacy-cutover-backup.sqlite");
+    const stat = lstatSync(archive);
+    if (workspace.scope !== "synthetic" || !stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077)) {
+      throw new Error("Synthetic legacy cutover requires a private backup.");
+    }
+    for (const path of [join(data, "inbox.sqlite"), archive]) {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
+          db.prepare("PRAGMA foreign_key_check").all().length ||
+          db.prepare("SELECT 1 FROM acquisition_jobs j JOIN submissions s ON s.id=j.source WHERE s.botId=? AND j.done=0").get(botId) ||
+          db.prepare("SELECT 1 FROM acquisition_outbox o JOIN submissions s ON s.id=o.source WHERE s.botId=? AND o.message IS NULL").get(botId)) {
+          throw new Error("Synthetic legacy cutover requires intact stores and an empty local queue.");
+        }
+      } finally { db.close(); }
+    }
+  }
   const registryPath = join(data, "topic-bots.sqlite");
   const existing = lstatSync(registryPath, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error("Unsafe bot registry file.");
@@ -65,6 +83,22 @@ export function reserveBot(workspace: RuntimeWorkspace, botId: number, legacyCut
       throw new Error("Telegram bot belongs to another runtime destination.");
     }
   } finally { registry.close(); }
+}
+
+export function hasBotReservation(workspace: RuntimeWorkspace, botId: number) {
+  const path = join(data, "topic-bots.sqlite");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error("Unsafe bot registry file.");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const owner = db.prepare("SELECT root, scope FROM reservations WHERE botId = ?").get(botId);
+    if (!owner) return false;
+    if (owner.root !== workspace.root || owner.scope !== workspace.scope) {
+      throw new Error("Telegram bot belongs to another runtime destination.");
+    }
+    return true;
+  } finally { db.close(); }
 }
 
 export function configuredTelegram(botId: number, token: string | undefined, legacyToken?: string, legacyCutover = false) {

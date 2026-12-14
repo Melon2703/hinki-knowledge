@@ -7,8 +7,9 @@ import { validateKnowledge } from "./knowledge-workspace.ts";
 import { getSubmission } from "./inbox.ts";
 import { canonicalRoot, decodeUtf8, initializeRuntimeWorkspace, readProjectedSourceRecord, readRegularFile } from "./runtime-workspace.ts";
 import type { RuntimeScope, RuntimeWorkspace } from "./runtime-workspace.ts";
-import { mediaProjection, mediaStorePath, verifyMediaRecord } from "./topic-media.ts";
+import { mediaProjection, mediaStorePath, photoProjection, verifyMediaRecord } from "./topic-media.ts";
 import type { MediaRecord } from "./topic-media.ts";
+import { publicEvidence } from "./topic-research.ts";
 import { withWriterLock } from "./topic-worker.ts";
 
 export const topicDatabaseName = "stage13-topics.sqlite";
@@ -42,6 +43,21 @@ function verifyCheckpointState(workspace: RuntimeWorkspace, db: DatabaseSync) {
   git.checkHistory();
   const linkEntities = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_link_entities'").get()
     ? db.prepare("SELECT entities FROM topic_link_entities WHERE sourceId = ?") : undefined;
+  const publicSources = new Map<string, ReturnType<typeof publicEvidence>["snapshot"]>();
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_public_sources'").get()) {
+    for (const record of db.prepare("SELECT id, snapshot FROM topic_public_sources").iterate()) {
+      const { id, snapshot } = publicEvidence(String(record.snapshot));
+      if (id !== record.id) throw new Error("Checkpoint public source identity differs.");
+      publicSources.set(id, snapshot);
+    }
+    for (const record of db.prepare("SELECT url, publisher, outcome, evidenceId FROM topic_research").iterate()) {
+      if (record.outcome !== "available" && record.evidenceId === null) continue;
+      const snapshot = publicSources.get(String(record.evidenceId));
+      if (record.outcome !== "available" || snapshot?.url !== record.url || snapshot?.publisher !== record.publisher) {
+        throw new Error("Checkpoint public source differs from its request.");
+      }
+    }
+  }
   for (const file of readdirSync(workspace.sources)) {
     const projection = JSON.parse(decodeUtf8(readRegularFile(join(workspace.sources, file), 1_048_576)));
     const { id } = projection;
@@ -49,7 +65,14 @@ function verifyCheckpointState(workspace: RuntimeWorkspace, db: DatabaseSync) {
       throw new Error("Checkpoint projected source identity is invalid.");
     }
     const source = readProjectedSourceRecord(workspace, id);
-    if (getSubmission(db, id)?.text !== source.text || linkEntities?.get(id)?.entities !== JSON.stringify(source.links)) {
+    const external = publicSources.get(id);
+    if (external) {
+      const { text, ...attribution } = external;
+      if (text !== source.text || JSON.stringify(attribution) !== JSON.stringify(source.external) || source.links) {
+        throw new Error("Checkpoint projected public evidence differs from SQLite.");
+      }
+    } else if (source.external || getSubmission(db, id)?.text !== source.text
+      || linkEntities?.get(id)?.entities !== JSON.stringify(source.links)) {
       throw new Error("Checkpoint projected original differs from SQLite.");
     }
   }
@@ -67,8 +90,11 @@ function verifyCheckpointState(workspace: RuntimeWorkspace, db: DatabaseSync) {
   if (existsSync(mediaDirectory)) {
     if (!lstatSync(mediaDirectory).isDirectory()) throw new Error("Unsafe media projection directory.");
     for (const name of readdirSync(mediaDirectory)) {
-      const original = projectedMedia.get(name);
-      if (!original || !readRegularFile(join(mediaDirectory, name), 2_000_000).equals(mediaProjection(workspace, original))) {
+      const original = projectedMedia.get(name.replace(/\.jpg$/, ".json"));
+      const expected = original && (name.endsWith(".jpg") ? photoProjection(workspace, original) : mediaProjection(workspace, original));
+      if (!expected || !readRegularFile(join(mediaDirectory, name), 2_000_000).equals(expected)
+        || (original && name.endsWith(".json") && photoProjection(workspace, original)
+          && !existsSync(join(mediaDirectory, name.replace(/\.json$/, ".jpg"))))) {
         throw new Error("Checkpoint media projection differs from its durable rendition.");
       }
     }

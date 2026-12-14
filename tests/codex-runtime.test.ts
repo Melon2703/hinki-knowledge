@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
+import type { Input, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
 import { CodexTurnError, createCodexRuntime, knowledgeCodexSettings, resolveCodexSettings } from "../src/codex-runtime.ts";
 import type { RuntimeWorkspace } from "../src/runtime-workspace.ts";
 
@@ -14,11 +14,11 @@ const reply: ThreadEvent = {
 };
 const workspace = { cwd: "/private/synthetic/workspace" } as RuntimeWorkspace;
 
-function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>, settings?: ReturnType<typeof resolveCodexSettings>) {
+function harness(read: (signal?: AbortSignal) => AsyncIterable<ThreadEvent>, settings?: ReturnType<typeof resolveCodexSettings>, expected: Input = "synthetic turn") {
   const calls: { id?: string; options: ThreadOptions }[] = [];
   const thread = {
-    async runStreamed(input: string, { signal }: { signal?: AbortSignal }) {
-      assert.equal(input, "synthetic turn");
+    async runStreamed(input: Input, { signal }: { signal?: AbortSignal }) {
+      assert.deepEqual(input, expected);
       return { events: read(signal) };
     },
   };
@@ -110,4 +110,12 @@ test("forwards active cancellation and refuses an aborted turn even if a termina
   await assert.rejects(run({ signal: controller.signal }), { name: "AbortError", candidateThreadId: "native-a" });
   await assert.rejects(run({ signal: controller.signal }), { name: "AbortError" });
   assert.equal(calls.length, 1);
+});
+
+test("passes only the scoped current photo paths as native image inputs", async () => {
+  const path = "/private/synthetic/workspace/media/" + "a".repeat(64) + ".jpg";
+  const { run } = harness(emitting(started, reply, completed), undefined,
+    [{ type: "text", text: "synthetic turn" }, { type: "local_image", path }]);
+  await run({ images: [path] });
+  await assert.rejects(run({ images: ["/private/unrelated.jpg"] }), /approved media projection/);
 });

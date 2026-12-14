@@ -118,7 +118,7 @@ export function knowledgeGit(workspace: RuntimeWorkspace) {
   }
 
   function turnMessage(turnId: string) {
-    if (!/^tg-\d+-\d+-\d+$/.test(turnId)) throw new Error("Invalid host turn ID.");
+    if (!/^tg-\d+-\d+-\d+(?:-edit-\d+-\d+)?$/.test(turnId)) throw new Error("Invalid host turn ID.");
     return `Apply knowledge turn\n\nTurn-ID: ${turnId}\n`;
   }
 

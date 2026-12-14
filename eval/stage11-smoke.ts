@@ -64,7 +64,7 @@ async function isolation(actualSdk: boolean) {
   const prepareMedia = createMediaPreparer(workspace, async () => Buffer.from("Synthetic media canary"), {});
   const media = await prepareMedia(fixtureAttachment, () => true, () => true, new AbortController().signal);
   assert.equal(media.status, "ready");
-  const mediaPath = projectMedia(workspace, media);
+  const mediaPath = projectMedia(workspace, media).path;
   const fakeSecret = join(workspace.host, "canary");
   const fakeAuth = join(workspace.codexHome, "canary");
   for (const path of [outside, fakeSecret, fakeAuth]) writeFileSync(path, "Synthetic canary", { mode: 0o600 });

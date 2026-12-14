@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, createReadStream, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, join } from "node:path";
+import { extname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { mediaExecutableFiles, mediaPython, mediaSandboxProfile } from "./media-sandbox.ts";
 import { decodeUtf8, readRegularFile } from "./runtime-workspace.ts";
 import type { RuntimeWorkspace } from "./runtime-workspace.ts";
 import { attachmentLimit, MediaSizeError, TelegramError } from "./telegram.ts";
@@ -31,6 +32,7 @@ const maxRendition = 1_000_000;
 const sectionLength = 8_000;
 const maxAudioSeconds = 600;
 const maxTranscriptBytes = 8_000_000;
+const maxPhotoBytes = 640_000;
 const whisperTranscript = z.object({
   model: z.object({ type: z.string() }),
   result: z.object({ language: z.string() }),
@@ -45,7 +47,6 @@ const maxTextBytes = 256_000;
 
 const notices = {
   unsupported: "Этот вид вложения сейчас недоступен для обработки. Пришлите текст или файл поддерживаемого формата.",
-  photo: "Сейчас я не могу прочитать изображение. Опишите, пожалуйста, важную деталь в сообщении.",
   size: "Файл превышает лимит обработки. Пришлите его меньшими частями.",
   duration: "Аудио длиннее 10 минут. Пришлите его несколькими частями.",
   pages: "PDF длиннее 100 страниц. Пришлите нужные страницы отдельным файлом.",
@@ -118,7 +119,12 @@ function rendition(workspace: RuntimeWorkspace, media: MediaRecord) {
   if (parsed.parentHash !== media.rawHash || parsed.extractor !== media.extractor) {
     throw new Error("Media rendition provenance does not match its parent.");
   }
-  return parsed as { parentHash: string; extractor: string; content: unknown };
+  const photo = typeof parsed.photo === "string" ? Buffer.from(parsed.photo, "base64") : undefined;
+  if (photo && (photo.length > maxPhotoBytes || !photo.subarray(0, 3).equals(Buffer.from([255, 216, 255])))) {
+    throw new Error("Invalid photo rendition.");
+  }
+  return { parentHash: media.rawHash, extractor: media.extractor, content: parsed.content as unknown, photo };
+
 }
 
 export function verifyMediaRecord(workspace: RuntimeWorkspace, media: MediaRecord) {
@@ -135,9 +141,17 @@ export function projectMedia(workspace: RuntimeWorkspace, media: MediaRecord) {
   if (media.status !== "ready") throw new Error("Media is not ready to expose.");
   const directoryPath = join(workspace.cwd, "media");
   directory(directoryPath);
-  const filename = digest(Buffer.from(media.sourceId)) + ".json";
+  const stem = digest(Buffer.from(media.sourceId));
+  const path = stem + ".json";
+  const photo = photoProjection(workspace, media);
+  const imagePath = photo ? stem + ".jpg" : undefined;
+  if (photo && imagePath) writeProjection(workspace, directoryPath, imagePath, photo);
+  writeProjection(workspace, directoryPath, path, mediaProjection(workspace, media));
+  return { path: "media/" + path, imagePath: imagePath && "media/" + imagePath };
+}
+
+function writeProjection(workspace: RuntimeWorkspace, directoryPath: string, filename: string, output: Buffer) {
   const path = join(directoryPath, filename);
-  const output = mediaProjection(workspace, media);
   if (lstatSync(path, { throwIfNoEntry: false })) {
     if (!readRegularFile(path, maxRendition * 2).equals(output)) throw new Error("Media projection changed.");
   } else {
@@ -147,13 +161,18 @@ export function projectMedia(workspace: RuntimeWorkspace, media: MediaRecord) {
       renameSync(stage, path);
     } finally { rmSync(stage, { force: true }); }
   }
-  return "media/" + filename;
+}
+
+export function photoProjection(workspace: RuntimeWorkspace, media: MediaRecord) {
+  return rendition(workspace, media).photo;
 }
 
 export function mediaProjection(workspace: RuntimeWorkspace, media: MediaRecord) {
   const { kind, filename } = JSON.parse(media.descriptor) as TelegramAttachment;
+  const { photo, ...metadata } = rendition(workspace, media);
   return Buffer.from(JSON.stringify({
-    scope: workspace.scope, sourceId: media.sourceId, kind, filename, ...rendition(workspace, media),
+    scope: workspace.scope, sourceId: media.sourceId, kind, filename, ...metadata,
+    image: photo && { type: "image/jpeg", bytes: photo.length, sha256: digest(photo) },
   }, null, 2) + "\n");
 }
 
@@ -211,21 +230,28 @@ export type MediaTools = {
   ffmpeg?: string; whisper?: string; model?: string; pdfInfo?: string; pdfToText?: string; pandoc?: string;
 };
 
-async function command(tool: string | undefined, args: string[], cwd: string, signal: AbortSignal, timeout = 20_000) {
-  if (!tool || !isAbsolute(tool) || !lstatSync(tool, { throwIfNoEntry: false })) throw new MediaProblem("retry");
-  const profile = `(version 1) (allow default) (deny network*)
-    (deny file-write* (require-not (subpath ${JSON.stringify(cwd)})))
-    (deny file-read-data (require-all (subpath ${JSON.stringify(dirname(dirname(cwd)))})
-      (require-not (subpath ${JSON.stringify(cwd)}))))`;
+const mediaExecutables = new Map<string, ReturnType<typeof mediaExecutableFiles>>();
+
+async function command(tool: string | undefined, args: string[], cwd: string, signal: AbortSignal, timeout = 20_000, model?: string) {
+  if (!tool || !isAbsolute(tool)) throw new MediaProblem("retry");
+  let paths: ReturnType<typeof mediaExecutableFiles>;
   try {
-    return await run("/usr/bin/sandbox-exec", ["-p", profile, tool, ...args], {
+    paths = mediaExecutables.get(tool) ?? mediaExecutableFiles(tool);
+    mediaExecutables.set(tool, paths);
+  } catch {
+    throw new MediaProblem("retry");
+  }
+  const profile = mediaSandboxProfile(paths, cwd, model);
+  try {
+    return await run("/usr/bin/sandbox-exec", ["-p", profile, paths.executable, ...args], {
       cwd, env: { HOME: cwd, TMPDIR: cwd, PATH: "/usr/bin:/bin", LC_ALL: "C" },
       signal, timeout, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: maxRendition,
     });
   } catch (error) {
     signal.throwIfAborted();
     const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "EACCES" || String((error as { stderr?: string }).stderr).startsWith("sandbox-exec:")) throw new MediaProblem("retry");
+    const stderr = String((error as { stderr?: string }).stderr);
+    if (code === "ENOENT" || code === "EACCES" || /^(?:sandbox-exec:|rosetta error:)/.test(stderr)) throw new MediaProblem("retry");
     if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new MediaProblem("size");
     throw new MediaProblem("unreadable");
   }
@@ -302,7 +328,6 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
         if (!update(current)) return current;
       }
       if (!requireAccess()) return current;
-      if ("photo" in format) throw new MediaProblem("photo");
       const useCache = (extractor: string) => {
         if (!requireAccess()) return true;
         const cached = findCached?.(current.rawHash!, extractor);
@@ -318,10 +343,25 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
       };
       const scratch = mkdtempSync(join(workspace.host, "prepare-"));
       let content: unknown;
+      let photo: string | undefined;
       let extractor: string;
       try {
         const input = join(scratch, "original");
-        if (format.audio) {
+        if (format.photo) {
+          if (!bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) throw new MediaProblem("unreadable");
+          const version = await command(tools.ffmpeg, ["-version"], scratch, signal);
+          extractor = "JPEG normalization v1 / " + version.stdout.split("\n")[0];
+          if (useCache(extractor)) return current;
+          writeFileSync(input, bytes, { mode: 0o400 });
+          const image = join(scratch, "photo.jpg");
+          await command(tools.ffmpeg, ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-max_pixels", "16000000",
+            "-f", "mjpeg", "-i", input, "-map_metadata", "-1", "-frames:v", "1", "-vf",
+            "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", "-q:v", "3", "-update", "1", image],
+            scratch, signal);
+          if (lstatSync(image).size > maxPhotoBytes) throw new MediaProblem("size");
+          photo = readRegularFile(image, maxPhotoBytes).toString("base64");
+          content = { limitation: "Normalized Telegram photo. Use the pixels and caption as scoped observations; identity, location and safe conditions require separate evidence." };
+        } else if (format.audio) {
           if (!tools.model || !isAbsolute(tools.model) || !lstatSync(tools.model, { throwIfNoEntry: false })?.isFile()
             || !tools.whisper || !isAbsolute(tools.whisper) || !lstatSync(tools.whisper, { throwIfNoEntry: false })) {
             throw new MediaProblem("retry");
@@ -342,7 +382,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
           if (!requireAccess()) return current;
           const transcript = join(scratch, "transcript");
           await command(tools.whisper, ["-m", tools.model, "-f", wav, "-l", "auto", "-ojf", "-of", transcript],
-            scratch, signal, 120_000);
+            scratch, signal, 120_000, tools.model);
           let result;
           try {
             result = whisperTranscript.parse(JSON.parse(decodeUtf8(readRegularFile(transcript + ".json", maxTranscriptBytes))));
@@ -378,7 +418,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
         } else {
           if (!bytes.subarray(0, 4).equals(Buffer.from([80, 75, 3, 4]))) throw new MediaProblem("unreadable");
           writeFileSync(input, bytes, { mode: 0o400 });
-          await command("/usr/bin/python3", ["-I", "-c", checkDocxArchive, input], scratch, signal);
+          await command(mediaPython, ["-I", "-c", checkDocxArchive, input], scratch, signal);
           const version = await command(tools.pandoc, ["--version"], scratch, signal);
           extractor = version.stdout.split("\n")[0];
           if (useCache(extractor)) return current;
@@ -388,7 +428,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
         }
       } finally { rmSync(scratch, { recursive: true, force: true }); }
       if (!requireAccess()) return current;
-      const derived = Buffer.from(JSON.stringify({ parentHash: current.rawHash, extractor, content }));
+      const derived = Buffer.from(JSON.stringify({ parentHash: current.rawHash, extractor, content, photo }));
       if (derived.length > maxRendition) throw new MediaProblem("size");
       current.renditionHash = store(workspace, derived);
       current.renditionBytes = derived.length;

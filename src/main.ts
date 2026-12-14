@@ -5,11 +5,12 @@ import { createCodexRuntime, resolveCodexSettings } from "./codex-runtime.ts";
 import { initializeRuntimeWorkspace, openRuntimeWorkspace } from "./runtime-workspace.ts";
 import type { RuntimeScope } from "./runtime-workspace.ts";
 import { TelegramError, isTelegramId } from "./telegram.ts";
+import { createPublicRetriever, loadPublicPages } from "./topic-research.ts";
 import { createMediaPreparer } from "./topic-media.ts";
 import { openTopicState } from "./topic-state.ts";
 import { topicPromptVersion, withTopicWorker } from "./topic-worker.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "./topic-checkpoint.ts";
-import { configuredTelegram, reserveBot, serveTopics, verifyCodex, verifyTelegram, withServiceLease } from "./topic-service.ts";
+import { configuredTelegram, hasBotReservation, reserveBot, serveTopics, verifyCodex, verifyTelegram, withServiceLease } from "./topic-service.ts";
 
 process.umask(0o077);
 const shutdown = new AbortController();
@@ -33,6 +34,11 @@ function inspect(path: string) {
         SELECT i.turnId, m.sourceId, m.status, m.error, m.rawBytes, m.elapsedMs
         FROM topic_media m JOIN topic_turn_inputs i USING (sourceId)
         ORDER BY m.rowid DESC LIMIT 100
+      `).all());
+    }
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_research'").get()) {
+      console.table(db.prepare(`
+        SELECT turnId, outcome, evidenceId FROM topic_research ORDER BY rowid DESC LIMIT 100
       `).all());
     }
     console.log(JSON.stringify(db.prepare(`
@@ -123,10 +129,23 @@ async function main() {
     }
     if (action === "recover-running" && argument !== "--writers-stopped") throw new Error("Verify all former writers have stopped before passing --writers-stopped.");
     if (action === "outbox:retry" && confirmation !== "--delivery-checked") throw new Error("Check Telegram delivery before retrying the saved reply.");
+    const syntheticCutover = !real && action === "serve" && process.env.HINKI_TOPIC_SYNTHETIC_CUTOVER === "1";
+    if (syntheticCutover) {
+      verifyCodex(workspace, process.env.HINKI_CODEX_CLI);
+      if (!isTelegramId(authorId) || !grantId || !isTelegramId(from) || from > Date.now()) {
+        throw new Error("Configure the authorized synthetic grant.");
+      }
+    }
     const telegram = ["serve", "invite:create"].includes(action)
-      ? configuredTelegram(botId, process.env.HINKI_TOPIC_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN, legacyCutover) : undefined;
+      ? configuredTelegram(botId, process.env.HINKI_TOPIC_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN, legacyCutover || syntheticCutover) : undefined;
     const identity = telegram && await verifyTelegram(telegram, botId);
-    if (telegram) reserveBot(workspace, botId, legacyCutover);
+    if (telegram && syntheticCutover && !hasBotReservation(workspace, botId)) {
+      if (Date.now() - from > 120_000) throw new Error("Synthetic legacy cutover requires a fresh grant timestamp.");
+      if ((await telegram.getUpdates(undefined, 0, AbortSignal.timeout(15_000), true)).length) {
+        throw new Error("Synthetic legacy cutover found pending Telegram updates. Service remains stopped.");
+      }
+    }
+    if (telegram) reserveBot(workspace, botId, legacyCutover, syntheticCutover);
     const state = openState();
     try {
       state.verifyIntegrity();
@@ -160,11 +179,14 @@ async function main() {
       const settings = resolveCodexSettings(process.env.HINKI_CODEX_MODEL, process.env.HINKI_CODEX_REASONING_EFFORT);
       const cli = action === "serve" ? verifyCodex(workspace, process.env.HINKI_CODEX_CLI) : undefined;
       if (action === "serve" && !state.access(grant.authorId, grant.authorId)) throw new Error("The processing grant is inactive.");
+      const catalog = join(workspace.host, "public-pages.json");
+      const publicPages = action === "serve" && existsSync(catalog) ? loadPublicPages(catalog) : undefined;
       await withTopicWorker({
         workspace, state, runtime: createCodexRuntime(workspace, settings, undefined, cli),
         authorId: grant.authorId, grantId: grant.grantId,
         runtimeKey: `codex-sdk-0.177.4-${settings.model}-${settings.modelReasoningEffort}-${topicPromptVersion}-${context}-${grant.from}`,
         inlineContext: context === "inline", statusTransport: telegram, delayNoticeMs,
+        publicPages, retrievePublicPage: publicPages && createPublicRetriever(publicPages),
         prepareMedia: telegram && createMediaPreparer(workspace, telegram.downloadAttachment, {
           ffmpeg: process.env.HINKI_FFMPEG, whisper: process.env.HINKI_WHISPER_CLI, model: process.env.HINKI_WHISPER_MODEL,
           pdfInfo: process.env.HINKI_PDFINFO, pdfToText: process.env.HINKI_PDFTOTEXT, pandoc: process.env.HINKI_PANDOC,
@@ -188,7 +210,7 @@ async function main() {
 
 await main().catch((error: unknown) => {
   if (error instanceof TelegramError) console.error(error.message);
-  else if (error instanceof Error && /^(?:Set the absolute|Pass the absolute|No eligible|No initialized|Configure the|Another process|Unsafe (?:saved reply|prepared reply|service lease file|topic database file|legacy database file|bot registry file)|Invalid (?:topic|Codex)|Unexpected (?:Codex|knowledge|local knowledge)|Knowledge (?:work tree|Git operation)|Protected files changed|Authorization changed|Official isolated|The pinned|Telegram (?:bot belongs|service configuration)|Verify (?:Telegram|all former)|This Telegram bot|Expert legacy cutover|Enable onboarding|This expert workspace|Expert activation requires|Restored scope|Reconcile live|Check Telegram|Codex (?:access|execution)|Interrupted (?:Codex|turn)|The processing grant|SQLite and knowledge|Media bytes do not match|Media rendition provenance|Media projection changed|Unexpected media state|Recover the interrupted|Checkpoint (?:scope|Git|SQLite)|Workspace belongs|Unknown topic)/.test(error.message)) {
+  else if (error instanceof Error && /^(?:Set the absolute|Pass the absolute|No eligible|No initialized|Configure the|Another process|Unsafe (?:saved reply|prepared reply|service lease file|topic database file|legacy database file|bot registry file)|Invalid (?:topic|Codex)|Unexpected (?:Codex|knowledge|local knowledge)|Knowledge (?:work tree|Git operation)|Protected files changed|Authorization changed|Official isolated|The pinned|Telegram (?:bot belongs|service configuration)|Verify (?:Telegram|all former)|This Telegram bot|Expert legacy cutover|Synthetic legacy cutover|Enable onboarding|This expert workspace|Expert activation requires|Restored scope|Reconcile live|Check Telegram|Codex (?:access|execution)|Interrupted (?:Codex|turn)|The processing grant|SQLite and knowledge|Media bytes do not match|Media rendition provenance|Media projection changed|Unexpected media state|Recover the interrupted|Checkpoint (?:scope|Git|SQLite)|Workspace belongs|Unknown topic)/.test(error.message)) {
     console.error(error.message);
   } else console.error("Topic service stopped. Inspect runtime configuration, storage integrity and interrupted work.");
   process.exitCode = 1;

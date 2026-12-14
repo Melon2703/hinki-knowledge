@@ -1,10 +1,12 @@
+import { realpathSync } from "node:fs";
+import { relative } from "node:path";
 import { Codex } from "@openai/codex-sdk";
-import type { ModelReasoningEffort, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
-import { assertRuntimeConfiguration, runtimeEnvironment } from "./runtime-workspace.ts";
+import type { Input, ModelReasoningEffort, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
+import { assertRuntimeConfiguration, readRegularFile, runtimeEnvironment } from "./runtime-workspace.ts";
 import type { RuntimeWorkspace } from "./runtime-workspace.ts";
 
 type Thread = {
-  runStreamed(input: string, options: { signal?: AbortSignal }): Promise<{ events: AsyncIterable<ThreadEvent> }>;
+  runStreamed(input: Input, options: { signal?: AbortSignal }): Promise<{ events: AsyncIterable<ThreadEvent> }>;
 };
 
 type ThreadClient = {
@@ -55,11 +57,17 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
   };
 
   return {
-    async run(input: string, { threadId, signal, onThreadStarted, onToolItemCompleted }: {
-      threadId?: string; signal?: AbortSignal; onThreadStarted?: (id: string) => void;
+    async run(input: string, { threadId, signal, images, onThreadStarted, onToolItemCompleted }: {
+      threadId?: string; signal?: AbortSignal; images?: readonly string[]; onThreadStarted?: (id: string) => void;
       onToolItemCompleted?: (type: CodexToolItem) => void;
     } = {}): Promise<CodexTurnResult> {
       signal?.throwIfAborted();
+      for (const path of images ?? []) {
+        if (!/^media\/[a-f0-9]{64}\.jpg$/.test(relative(workspace.cwd, path))
+          || (!client && (realpathSync(path) !== path || readRegularFile(path, 640_000).length < 3))) {
+          throw new CodexTurnError("Native image is outside the approved media projection", undefined, true);
+        }
+      }
       const sdk = client ?? (() => {
         assertRuntimeConfiguration(workspace);
         return new Codex({ env: runtimeEnvironment(workspace), codexPathOverride });
@@ -74,7 +82,11 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
       const accessFailure = /\b(?:401|403|429|unauthorized|forbidden|quota|rate[ -]limit|usage[ -]limit|authentication|login required)\b/i;
       try {
         const thread = threadId ? sdk.resumeThread(threadId, options) : sdk.startThread(options);
-        const { events } = await thread.runStreamed(input, { signal });
+        const payload: Input = images?.length ? [
+          { type: "text", text: input },
+          ...images.map((path) => ({ type: "local_image" as const, path })),
+        ] : input;
+        const { events } = await thread.runStreamed(payload, { signal });
         for await (const event of events) {
           switch (event.type) {
             case "thread.started":

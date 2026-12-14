@@ -6,6 +6,8 @@ import { initializeEnrollment, topicControl, topicEnrollment } from "./topic-enr
 import { isTelegramId, TelegramError, telegramTextDigest } from "./telegram.ts";
 import type { privateTopicUpdate, telegramClient } from "./telegram.ts";
 import type { MediaRecord } from "./topic-media.ts";
+import { publicEvidence } from "./topic-research.ts";
+import type { PublicPage, PublicSnapshot } from "./topic-research.ts";
 import { usageDelta } from "./turn-usage.ts";
 
 type TopicUpdate = NonNullable<ReturnType<typeof privateTopicUpdate>>;
@@ -139,6 +141,15 @@ function initializeExecution(db: DatabaseSync) {
       error TEXT, elapsedMs INTEGER
     ) STRICT;
     CREATE INDEX IF NOT EXISTS topic_media_cache ON topic_media(rawHash, extractor) WHERE status = 'ready';
+    CREATE TABLE IF NOT EXISTS topic_public_sources (
+      id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS topic_research (
+      turnId TEXT PRIMARY KEY REFERENCES topic_turns(id), pageKey TEXT NOT NULL, url TEXT NOT NULL, publisher TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('pending','available','unavailable')),
+      evidenceId TEXT REFERENCES topic_public_sources(id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS topic_research_cache ON topic_research(url, publisher) WHERE outcome = 'available';
     CREATE TABLE IF NOT EXISTS topic_writer (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), binding TEXT NOT NULL, revision TEXT NOT NULL
     ) STRICT;
@@ -506,7 +517,11 @@ export function openTopicState(path: string, options: {
       SELECT e.preparedJson FROM native_sessions s JOIN topic_execution e ON e.turnId = s.lastTurnId
       WHERE s.threadId = ? AND e.status = 'completed'
     `).get(turn.expectedThread);
-    const baseline = previous ? (JSON.parse(String(previous.preparedJson)) as PreparedReply).usage : undefined;
+    const researchUsage = turn.expectedThread && db.prepare(`SELECT usageSnapshot FROM topic_attempt_metrics
+      WHERE turnId = ? AND attempt = ? AND outcome = 'research' ORDER BY rowid DESC LIMIT 1`)
+      .get(turn.turnId, turn.attempt - 1)?.usageSnapshot;
+    const baseline = researchUsage ? JSON.parse(String(researchUsage)) as PreparedReply["usage"]
+      : previous ? (JSON.parse(String(previous.preparedJson)) as PreparedReply).usage : undefined;
     let delta;
     try {
       checkThread(turn.topicId, turn.runtimeKey, threadId, turn.expectedThread);
@@ -549,6 +564,59 @@ export function openTopicState(path: string, options: {
         WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)
       `).run(status, now(), turn.turnId);
       return status === "failed";
+    });
+  }
+
+  function researchFor(turnId: string) {
+    return db.prepare(`SELECT r.pageKey, r.url, r.publisher, r.outcome, r.evidenceId, s.snapshot
+      FROM topic_research r JOIN topic_turns t ON t.id = r.turnId
+      LEFT JOIN topic_public_sources s ON s.id = r.evidenceId WHERE t.id = ?`).get(turnId) as {
+      pageKey: string; url: string; publisher: string; outcome: "pending" | "available" | "unavailable";
+      evidenceId: string | null; snapshot: string | null;
+    } | undefined;
+  }
+
+  function deferResearch(turn: ActiveTurn, page: PublicPage) {
+    return inboxTransaction(db, () => {
+      if (activeTurn()?.turnId !== turn.turnId || !topic(turn.topicId)) throw new Error("Research turn is unavailable.");
+      db.prepare("INSERT INTO topic_research VALUES (?, ?, ?, ?, 'pending', NULL)")
+        .run(turn.turnId, page.key, page.url, page.label);
+      db.prepare(`UPDATE topic_execution SET status = 'retry', preparedJson = NULL, nextAt = ?, feedback = NULL
+        WHERE turnId = ?`).run(now(), turn.turnId);
+      db.prepare(`UPDATE topic_attempt_metrics SET outcome = 'research'
+        WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)`).run(turn.turnId);
+    });
+  }
+
+  function cachedPublicPage(topicId: number, page: PublicPage) {
+    const destination = topic(topicId);
+    if (!destination) return;
+    const found = db.prepare(`SELECT s.snapshot, s.id FROM topic_research r JOIN topic_public_sources s ON s.id = r.evidenceId
+      JOIN topic_turns t ON t.id = r.turnId JOIN topics p ON p.id = t.topicId
+      WHERE r.url = ? AND r.publisher = ? AND r.outcome = 'available' AND p.botId = ? AND p.grantId = ?
+        AND p.authorId = ? AND p.chatId = ? ORDER BY r.rowid DESC LIMIT 1`)
+      .get(page.url, page.label, botId, destination.grantId, destination.authorId, destination.chatId);
+    if (!found) return;
+    const { snapshot, id } = publicEvidence(String(found.snapshot));
+    if (id !== found.id) throw new Error("Public source identity changed.");
+    if (Date.now() - Date.parse(snapshot.retrievedAt) <= 86_400_000) return snapshot;
+  }
+
+  function completeResearch(turnId: string, snapshot?: PublicSnapshot) {
+    return inboxTransaction(db, () => {
+      const row = db.prepare("SELECT topicId FROM topic_turns WHERE id = ?").get(turnId);
+      if (!row || !topic(Number(row.topicId))) return;
+      const request = researchFor(turnId);
+      if (!request || request.outcome !== "pending") throw new Error("Unexpected public research state.");
+      let evidenceId: string | null = null;
+      if (snapshot) {
+        if (snapshot.url !== request.url || snapshot.publisher !== request.publisher) throw new Error("Public page does not match its request.");
+        const sealed = JSON.stringify(snapshot);
+        evidenceId = publicEvidence(sealed).id;
+        db.prepare("INSERT OR IGNORE INTO topic_public_sources VALUES (?, ?)").run(evidenceId, sealed);
+      }
+      db.prepare("UPDATE topic_research SET outcome = ?, evidenceId = ? WHERE turnId = ?")
+        .run(evidenceId ? "available" : "unavailable", evidenceId, turnId);
     });
   }
 
@@ -737,6 +805,7 @@ export function openTopicState(path: string, options: {
   return { access, accept, control, enrollment, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
     bindWriter, activeTurn, lockNextBatch, claimTurn, noteCandidate, recordUsage, checkThread, prepareTurn, failTurn, retryTurn, retryDelivery,
     transcript, linkedReply, editContext, updateMedia, cachedMedia, finishUnavailable,
+    researchFor, deferResearch, cachedPublicPage, completeResearch,
     verifyIntegrity() {
       if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok"
         || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("Topic SQLite integrity check failed.");

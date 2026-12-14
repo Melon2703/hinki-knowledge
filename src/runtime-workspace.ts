@@ -22,6 +22,10 @@ export type RuntimeScope = "synthetic" | `expert:${string}`;
 const scopeSchema = z.string().regex(/^(synthetic|expert:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/);
 const sourceSchema = z.strictObject({
   scope: scopeSchema, id: sourceId, text: z.string(),
+  external: z.strictObject({
+    url: z.string(), finalUrl: z.string(), publisher: z.string(), title: z.string(), retrievedAt: z.iso.datetime(),
+    bodySha256: z.string().regex(/^[a-f0-9]{64}$/), excerpt: z.boolean(),
+  }).optional(),
   links: z.array(z.strictObject({
     type: z.enum(["url", "text_link"]), offset: z.number().int().nonnegative(),
     length: z.number().int().positive(), url: z.string().optional(),
@@ -203,7 +207,8 @@ export function projectSource(workspace: RuntimeWorkspace, source: ScopedSource)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     const existing = readProjectedSourceRecord(workspace, source.id);
-    if (existing.text !== source.text || JSON.stringify(existing.links) !== JSON.stringify(source.links)) {
+    if (existing.text !== source.text || JSON.stringify(existing.links) !== JSON.stringify(source.links)
+      || JSON.stringify(existing.external) !== JSON.stringify(source.external)) {
       throw Error("Source version is immutable");
     }
   } finally {

@@ -541,6 +541,9 @@ test("editing links consecutive evidence versions and replies resolve an older d
 
   await f.work({ async run() {
     histories.push(f.context().messages);
+    if (histories.length === 3) {
+      f.document("places/quiet-garden.md", place, `Тихо до полудня. [source: ${secondEdit}]`);
+    }
     return { threadId: "edit-A", reply: histories.length === 1 ? long : "Понял.", usage };
   } }, async (worker) => {
     for (let i = 0; i < 3; i++) {
@@ -548,6 +551,7 @@ test("editing links consecutive evidence versions and replies resolve an older d
       while (await worker.deliverNext(transport, signal)) { /* Drain this topic. */ }
     }
   });
+  assert.match(f.git.commitDetails(f.git.head()).message, new RegExp(`Turn-ID: ${secondEdit}\n$`));
   assert.deepEqual(delivered.slice(0, 2).map(({ text }) => text), ["а".repeat(4094), "🏔️ конец"]);
   assert.equal(delivered.slice(0, 2).map(({ text }) => text).join(""), long);
   assert.equal(delivered.every(({ threadId }) => threadId === 11), true);
@@ -804,4 +808,49 @@ test("unavailable media preserves version identity and queues an honest routed n
   assert.equal(messages, 2);
   assert.equal(f.git.head(), f.initial);
   assert.equal(f.state.pendingTurns().length, 0);
+});
+
+test("public research is scoped, resumable, and restored with its committed citation", async (t) => {
+  const f = fixture(t);
+  const turnId = f.enqueue(990, 11, "Проверь публичный источник. Confidential synthetic marker.");
+  const page = { key: "fixture", label: "Public fixture", url: "https://www.iana.org/help/example-domains" };
+  let retrieved = 0;
+  const controls = { publicPages: [page], retrievePublicPage: async (request: typeof page) => {
+    assert.deepEqual(request, page);
+    retrieved++;
+    return {
+      url: page.url, finalUrl: page.url, publisher: page.label, title: "Public fixture",
+      retrievedAt: "2026-12-14T12:00:00.000Z", text: "The public fixture has a site.",
+      bodySha256: "b".repeat(64), excerpt: false,
+    };
+  } };
+  await f.work({ async run() {
+    assert.deepEqual(f.context().publicPages, [page]);
+    return { threadId: "draft-research", reply: "PUBLIC_SOURCE fixture", usage };
+  } }, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(await worker.deliverNext({ async replyToTopic() { assert.fail("Lookup request is internal."); } }, signal), false);
+  }, controls);
+  assert.equal(f.state.researchFor(turnId)?.outcome, "pending");
+  f.reopen();
+  await f.work(unavailable, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+  }, controls);
+  assert.equal(retrieved, 1);
+  await f.work({ async run() {
+    const evidence = f.context().publicEvidence;
+    assert.equal(evidence.status, "available");
+    assert.equal(f.context().publicPages, undefined);
+    const saved = JSON.parse(readFileSync(join(f.workspace.cwd, evidence.path), "utf8"));
+    assert.equal(saved.text, "The public fixture has a site.");
+    assert.equal(saved.external.url, page.url);
+    f.document("places/quiet-garden.md", place, `Public evidence [source: ${evidence.id}]`);
+    return { threadId: "public-evidence-thread", reply: "Проверила опубликованные сведения.", usage };
+  } }, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+  }, controls);
+  const checkpoint = join(f.directory, "public-checkpoint");
+  await backupTopics(f.workspace, checkpoint);
+  const restored = await restoreTopics(join(f.directory, "restored-public"), "synthetic", checkpoint);
+  assert.equal(knowledgeGit(restored).head(), f.git.head());
 });
