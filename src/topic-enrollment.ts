@@ -81,7 +81,7 @@ export function topicControl(text: string) {
   return /^\s*\/(?:start|consent_[a-z0-9_]+)(?:@\w+)?(?:\s|$)/i.test(text);
 }
 
-export function topicEnrollment(db: DatabaseSync, botId: number, now: () => number, expertProcessing: boolean) {
+export function topicEnrollment(db: DatabaseSync, botId: number, now: () => number, expertProcessing: boolean, syntheticEnrollmentAuthor?: number) {
   function enrollment(authorId: number, chatId: number) {
     return db.prepare(`
       SELECT id, startDate, startMessageId FROM topic_invites
@@ -193,11 +193,13 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
       if (action === "/start") {
         if (!allowAttempt(authorId)) return;
         if (!args.length && current) return status(current.id, processingActive, buttons);
+        if (syntheticEnrollmentAuthor !== undefined && authorId !== syntheticEnrollmentAuthor) return;
         const token = args[0];
         if (args.length !== 1 || !tokenPattern.test(token)) return { text: unavailable };
         const row = db.prepare(`
           SELECT id FROM topic_invites WHERE botId = ? AND digest = ?
-        `).get(botId, digest(token));
+            AND (? IS NULL OR ownerApprovedAt IS NOT NULL)
+        `).get(botId, digest(token), syntheticEnrollmentAuthor ?? null);
         if (!row) return { text: unavailable };
         const id = String(row.id);
         if (current) return current.id === id ? status(id, processingActive, buttons) : { text: unavailable };
@@ -315,7 +317,8 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
         if (ownerApproved && (db.prepare("SELECT 1 FROM topic_activation").get() || db.prepare(`
           SELECT 1 FROM topic_invites WHERE botId = ? AND revokedAt IS NULL AND accessRevokedAt IS NULL
             AND (consumedAt IS NOT NULL OR expiresAt > ?)
-        `).get(botId, at))) throw new Error("This expert workspace already has an invite or enrollment.");
+            AND (? IS NULL OR consumedAt IS NOT NULL OR ownerApprovedAt IS NOT NULL)
+        `).get(botId, at, syntheticEnrollmentAuthor ?? null))) throw new Error("This expert workspace already has an invite or enrollment.");
         db.prepare("INSERT INTO topic_invites (id, botId, digest, role, expiresAt, ownerApprovedAt) VALUES (?, ?, ?, 'expert', ?, ?)")
           .run(id, botId, digest(token), at + 48 * 60 * 60_000, ownerApproved ? at : null);
       });

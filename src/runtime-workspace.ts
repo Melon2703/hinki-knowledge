@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
-  readSync, realpathSync, unlinkSync, writeFileSync,
+  readSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,6 +168,22 @@ export function initializeRuntimeWorkspace(path: string, scope: RuntimeScope) {
   git("commit", "--quiet", "--allow-empty", "-m", "Initialize knowledge workspace");
   writeFileSync(join(workspace.host, "scope"), scope + "\n", { mode: 0o400, flag: "wx" });
   return workspace;
+}
+
+// Run under the host writer lease, after resolving any interrupted execution.
+export function refreshRuntimeInstructions(workspace: RuntimeWorkspace) {
+  for (const name of templateFiles) {
+    const path = join(workspace.cwd, name);
+    directory(dirname(path));
+    const next = readRegularFile(join(template, name), 65_536);
+    if (readRegularFile(path, 65_536).equals(next)) continue;
+    const staged = join(workspace.host, "instructions-" + randomUUID());
+    writeFileSync(staged, next, { mode: 0o400, flag: "wx" });
+    try { renameSync(staged, path); }
+    finally {
+      if (existsSync(staged)) unlinkSync(staged);
+    }
+  }
 }
 
 export function openRuntimeWorkspace(path: string, scope: RuntimeScope, allowDamagedKnowledge = false) {

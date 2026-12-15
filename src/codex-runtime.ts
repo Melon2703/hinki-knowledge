@@ -2,6 +2,8 @@ import { realpathSync } from "node:fs";
 import { relative } from "node:path";
 import { Codex } from "@openai/codex-sdk";
 import type { Input, ModelReasoningEffort, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
+import { readNativeTurnMetrics } from "./codex-session-metrics.ts";
+import type { NativeTurnMetrics } from "./codex-session-metrics.ts";
 import { codexProcessTable, verifyCodexWritersStopped } from "./codex-writer-exit.ts";
 import { assertRuntimeConfiguration, readRegularFile, runtimeEnvironment } from "./runtime-workspace.ts";
 import type { RuntimeWorkspace } from "./runtime-workspace.ts";
@@ -16,7 +18,7 @@ type ThreadClient = {
 };
 
 export type CodexTurnResult = {
-  threadId: string; reply: string; usage: Usage; verifyWriterStopped?: () => Promise<boolean>;
+  threadId: string; reply: string; usage: Usage; nativeMetrics?: NativeTurnMetrics; verifyWriterStopped?: () => Promise<boolean>;
 };
 export type CodexToolItem = "command_execution" | "file_change" | "mcp_tool_call" | "web_search";
 export const knowledgeCodexSettings = { model: "gpt-6-luna", modelReasoningEffort: "medium" } as const;
@@ -153,6 +155,7 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
         }
         processExitedCleanly = true;
       }
+      const startedAt = Date.now();
       const stream = consumeStream().catch((error: unknown) => {
         accessPaused ||= error instanceof Error && accessFailure.test(error.message);
         failure ??= "Codex stream did not exit cleanly";
@@ -181,7 +184,9 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
         throw new CodexTurnError(failure ?? "Codex turn ended without a thread ID, successful terminal event and final reply",
           candidate, processExitedCleanly, accessPaused);
       }
-      return { threadId: candidate, reply, usage, ...(verifyWriterStopped && { verifyWriterStopped }) };
+      const nativeMetrics = client ? undefined : readNativeTurnMetrics(workspace.codexHome, candidate, startedAt);
+      return { threadId: candidate, reply, usage, ...(nativeMetrics && { nativeMetrics }),
+        ...(verifyWriterStopped && { verifyWriterStopped }) };
     },
   };
 }

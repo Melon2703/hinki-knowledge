@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Input, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
 import { CodexTurnError, createCodexRuntime, knowledgeCodexSettings, resolveCodexSettings } from "../src/codex-runtime.ts";
+import { readNativeTurnMetrics } from "../src/codex-session-metrics.ts";
+
 import { codexProcessTable, possibleCodexWriters } from "../src/codex-writer-exit.ts";
 import { initializeRuntimeWorkspace, type RuntimeWorkspace } from "../src/runtime-workspace.ts";
 
@@ -218,4 +220,38 @@ test("passes only the scoped current photo paths as native image inputs", async 
     [{ type: "text", text: "synthetic turn" }, { type: "local_image", path }]);
   await run({ images: [path] });
   await assert.rejects(run({ images: ["/private/unrelated.jpg"] }), /approved media projection/);
+});
+
+test("native metrics use only the current completed turn and count distinct responses", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hinki-native-metrics-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const startedAt = Date.parse("2026-12-15T16:14:31Z");
+  const threadId = startedAt.toString(16).padStart(12, "0").replace(/^(........)(....)$/, "$1-$2-7000-8000-000000000001");
+  const directory = join(home, "sessions/2026/12/15");
+  mkdirSync(directory, { recursive: true });
+  const timestamp = new Date(startedAt + 100).toISOString();
+  const line = (type: string, payload: object) => JSON.stringify({ timestamp, type, payload });
+  const event = (type: string, turn_id: string) => line("event_msg", { type, turn_id });
+  const snapshot = (used_percent: number) => line("event_msg", {
+    type: "token_count", rate_limits: { primary: { used_percent, window_minutes: 300, resets_at: 1797365893 } },
+  });
+  const response = (turn_id: string, response_id: string, input_tokens: number) => line("token_usage_record", {
+    thread_id: threadId, turn_id, response_id, turn_token_usage: { ...usage, input_tokens },
+  });
+  const path = join(directory, `rollout-local-${threadId}.jsonl`);
+  const body = [
+    event("task_started", "prior"), response("prior", "old", 20), event("task_complete", "prior"),
+    event("task_started", "current"), snapshot(18), response("current", "one", 11),
+    response("current", "one", 11), response("prior", "irrelevant", 40),
+    response("current", "two", 22), snapshot(19),
+  ];
+  writeFileSync(path, body.join("\n") + "\n");
+  assert.equal(readNativeTurnMetrics(home, threadId, startedAt), undefined);
+  writeFileSync(path, [...body, event("task_complete", "current")].join("\n") + "\n");
+  const metrics = readNativeTurnMetrics(home, threadId, startedAt);
+  assert.equal(metrics?.modelCalls, 2);
+  assert.deepEqual(metrics.turnUsage, { ...usage, input_tokens: 22 });
+  assert.equal(metrics.firstLimitSnapshot?.limits.primary?.used_percent, 18);
+  assert.equal(metrics.lastLimitSnapshot?.limits.primary?.used_percent, 19);
+  assert.equal(readNativeTurnMetrics(home, threadId, startedAt + 200), undefined);
 });

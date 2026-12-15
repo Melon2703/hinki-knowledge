@@ -1,3 +1,4 @@
+import type { NativeTurnMetrics } from "./codex-session-metrics.ts";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -181,6 +182,9 @@ function initializeExecution(db: DatabaseSync) {
       elapsedMs INTEGER, outcome TEXT NOT NULL, usageSnapshot TEXT, usageDelta TEXT
     ) STRICT;
   `);
+  if (!db.prepare("PRAGMA table_info(topic_attempt_metrics)").all().some(({ name }) => name === "nativeMetrics")) {
+    db.exec("ALTER TABLE topic_attempt_metrics ADD COLUMN nativeMetrics TEXT");
+  }
   if (!db.prepare("PRAGMA table_info(topic_activation)").all().some(({ name }) => name === "authorizedAt")) {
     db.exec("ALTER TABLE topic_activation ADD COLUMN authorizedAt INTEGER");
   }
@@ -193,6 +197,7 @@ export function openTopicState(path: string, options: {
   now?: () => number;
   batching?: { quietMs: number; capMs: number };
   expertProcessing?: boolean;
+  syntheticEnrollmentAuthor?: number;
 }) {
   const { botId, grantFor, now = Date.now } = options;
   const { quietMs, capMs } = options.batching ?? { quietMs: 4_000, capMs: 15_000 };
@@ -221,17 +226,21 @@ export function openTopicState(path: string, options: {
     throw error;
   }
 
-  const enrollment = topicEnrollment(db, botId, now, options.expertProcessing === true);
+  const syntheticOnboarding = options.syntheticEnrollmentAuthor !== undefined;
+  const enrollment = topicEnrollment(db, botId, now, options.expertProcessing === true || syntheticOnboarding,
+    options.syntheticEnrollmentAuthor);
 
   function access(authorId: number, chatId: number, date?: number, updateId?: number) {
     if (!isTelegramId(authorId) || authorId !== chatId) return;
-    const grant = options.expertProcessing ? enrollment.activeGrant(authorId) : grantFor(authorId);
+    const syntheticGrant = grantFor(authorId);
+    if (syntheticOnboarding && (authorId !== options.syntheticEnrollmentAuthor || !syntheticGrant)) return;
+    const grant = options.expertProcessing || syntheticOnboarding ? enrollment.activeGrant(authorId) : syntheticGrant;
     if (!grant?.id || !Number.isSafeInteger(grant.from) || grant.from <= 0 || grant.from > now()) return;
     const cutoff = Math.floor(grant.from / 1000);
     // Telegram timestamps are in seconds. Only a later update can enter during the consent second.
     if (date !== undefined && (date < cutoff || (date === cutoff && grant.classification === "expert"
       && (grant.consentUpdateId === null || updateId === undefined || updateId <= grant.consentUpdateId)))) return;
-    return grant.id;
+    return syntheticOnboarding ? syntheticGrant?.id : grant.id;
   }
 
   function topic(id: number) {
@@ -243,8 +252,10 @@ export function openTopicState(path: string, options: {
   }
 
   function hostedResearchConsent(topicId: number) {
-    const destination = options.expertProcessing && topic(topicId);
-    return destination ? enrollment.webConsent(destination.grantId) : undefined;
+    if (!options.expertProcessing && !syntheticOnboarding) return;
+    const destination = topic(topicId);
+    const grant = destination && enrollment.activeGrant(destination.authorId);
+    return grant ? enrollment.webConsent(grant.id) : undefined;
   }
 
   function control(event: AcceptedUpdate) {
@@ -436,6 +447,21 @@ export function openTopicState(path: string, options: {
       .get(botId, authorized.chatId, authorized.authorId, authorized.grantId, rawHash, extractor) as MediaRecord | undefined;
   }
 
+  function finishBuiltInReply(turnId: string, revision: string, reply: string) {
+    return inboxTransaction(db, () => {
+      const row = db.prepare(`SELECT topicId, queuedAt FROM topic_turns WHERE id = ? AND locked = 1 AND finalRevision IS NULL
+        AND NOT EXISTS (SELECT 1 FROM topic_execution WHERE turnId = ?)`).get(turnId, turnId);
+      if (!row || !topic(Number(row.topicId))) return false;
+      db.prepare("UPDATE topic_turns SET finalRevision = ? WHERE id = ?").run(revision, turnId);
+      db.prepare("INSERT INTO topic_outbox (turnId, position, topicId, textJson) VALUES (?, 0, ?, ?)")
+        .run(turnId, row.topicId!, JSON.stringify(reply));
+      const startedAt = now();
+      db.prepare(`INSERT INTO topic_attempt_metrics (turnId, startedAt, attempt, batchSize, queueMs, outcome)
+        VALUES (?, ?, 0, 1, ?, 'built-in')`).run(turnId, startedAt, Math.max(0, startedAt - Number(row.queuedAt)));
+      return true;
+    });
+  }
+
   function finishUnavailable(turnId: string, revision: string) {
     return inboxTransaction(db, () => {
       const row = db.prepare("SELECT topicId FROM topic_turns WHERE id = ? AND finalRevision IS NULL").get(turnId);
@@ -573,7 +599,7 @@ export function openTopicState(path: string, options: {
     }
   }
 
-  function recordUsage(turn: ActiveTurn, threadId: string, usage: PreparedReply["usage"]) {
+  function recordUsage(turn: ActiveTurn, threadId: string, usage: PreparedReply["usage"], nativeMetrics?: NativeTurnMetrics) {
     const previous = turn.expectedThread && db.prepare(`
       SELECT e.preparedJson FROM native_sessions s JOIN topic_execution e ON e.turnId = s.lastTurnId
       WHERE s.threadId = ? AND e.status = 'completed'
@@ -592,9 +618,10 @@ export function openTopicState(path: string, options: {
     }
     db.prepare(`
       UPDATE topic_attempt_metrics SET elapsedMs = max(0, ? - startedAt),
-        usageSnapshot = ?, usageDelta = ?
+        usageSnapshot = ?, usageDelta = ?, nativeMetrics = ?
       WHERE rowid = (SELECT max(rowid) FROM topic_attempt_metrics WHERE turnId = ?)
-    `).run(now(), JSON.stringify(usage), delta ? JSON.stringify(delta) : null, turn.turnId);
+    `).run(now(), JSON.stringify(usage), delta ? JSON.stringify(delta) : null,
+      nativeMetrics ? JSON.stringify(nativeMetrics) : null, turn.turnId);
   }
 
   function prepareTurn(turnId: string, result: PreparedReply) {
@@ -643,8 +670,9 @@ export function openTopicState(path: string, options: {
       const active = activeTurn();
       if (active?.turnId !== turn.turnId || active.attempt !== turn.attempt
         || active.status !== "running" || !topic(turn.topicId)) throw new Error("Research turn is unavailable.");
-      const consent = hostedResearchConsent(turn.topicId)?.command;
-      if (options.expertProcessing && !consent) throw new Error("Hosted research consent is unavailable.");
+      const permission = hostedResearchConsent(turn.topicId);
+      const consent = options.expertProcessing ? permission?.command : undefined;
+      if ((options.expertProcessing || syntheticOnboarding) && !permission) throw new Error("Hosted research consent is unavailable.");
       for (const snapshot of snapshots) {
         if (snapshot.native?.seed !== nativeEvidenceSeed(turn.turnId, turn.attempt)
           || snapshot.native.consent !== consent) {
@@ -741,6 +769,7 @@ export function openTopicState(path: string, options: {
     if (!topic(topicId)) return [];
     const turns = db.prepare(`
       SELECT id FROM topic_turns WHERE topicId = ? AND finalRevision IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM topic_attempt_metrics m WHERE m.turnId = topic_turns.id AND m.attempt = 0)
         AND rowid < (SELECT rowid FROM topic_turns WHERE id = ? AND topicId = ?)
       ORDER BY rowid DESC LIMIT 4
     `).all(topicId, beforeTurnId, topicId).reverse();
@@ -905,7 +934,7 @@ export function openTopicState(path: string, options: {
       db.prepare("DELETE FROM topic_progress_messages WHERE topicId = ? AND messageId = ?").run(topicId, messageId);
     },
     bindWriter, activeTurn, lockNextBatch, claimTurn, noteCandidate, recordUsage, checkThread, prepareTurn, failTurn, retryTurn, retryDelivery,
-    transcript, linkedReply, editContext, updateMedia, cachedMedia, finishUnavailable,
+    transcript, linkedReply, editContext, updateMedia, cachedMedia, finishUnavailable, finishBuiltInReply,
     researchFor, deferResearch, cachedPublicPage, completeResearch, saveHostedEvidence, hostedEvidenceFor,
     verifyIntegrity() {
       if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok"

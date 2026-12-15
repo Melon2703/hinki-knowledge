@@ -1133,3 +1133,50 @@ test("expert web withdrawal cancels, recovers and retries while complete access 
   assert.equal(source.external?.native?.content, "metadata");
   assert.equal(source.external?.native?.consent, consent);
 });
+
+test("capability help is durable and free of model work while mixed input reaches the existing thread", async (t) => {
+  const f = fixture(t);
+  const prior = f.enqueue(201, 11, "После дождя тропа скользкая.");
+  const runtime: Runtime = { async run(_input, options) {
+    const { text } = f.context().messages[0];
+    if (text.startsWith("После")) {
+      assert.equal(options?.threadId, undefined);
+    } else {
+      assert.equal(text, "Что ты умеешь? В субботу очередь длиннее.");
+      assert.equal(options?.threadId, "existing-help-thread");
+      assert.deepEqual(f.context().transcript, []);
+    }
+    return { threadId: "existing-help-thread", reply: "Учту.", usage };
+  } };
+  const deliver = { async replyToTopic() {
+    return 204;
+  } };
+  await f.work(runtime, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+    await worker.deliverNext(deliver, signal);
+  });
+  const instructions = join(f.workspace.cwd, "AGENTS.md");
+  const context = readFileSync(join(f.workspace.cwd, "current-turn.json"));
+  chmodSync(instructions, 0o600);
+  writeFileSync(instructions, "Stale instructions");
+  const question = f.enqueue(202, 11, "Что ты умеешь?");
+  await f.work(unavailable, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+    assert.deepEqual(readFileSync(join(f.workspace.cwd, "current-turn.json")), context);
+    assert.match(readFileSync(instructions, "utf8"), /You are Hinki's Knowledge Engineer/);
+    assert.deepEqual(f.sql("SELECT sessionId FROM topic_turns ORDER BY rowid").map((row) => row.sessionId),
+      ["existing-help-thread", null]);
+    assert.deepEqual(f.sql("SELECT turnId, outcome, attempt FROM topic_attempt_metrics ORDER BY rowid"),
+      [{ turnId: prior, outcome: "completed", attempt: 1 }, { turnId: question, outcome: "built-in", attempt: 0 }]);
+    await worker.deliverNext({ async replyToTopic(...args) {
+      assert.match(args[1], /Я инженер знаний Hinki/);
+      return 205;
+    } }, signal);
+  });
+  assert.equal(f.git.head(), f.initial);
+  assert.equal(f.state.turnInputs(question)[0].source.text, "Что ты умеешь?");
+  f.enqueue(203, 11, "Что ты умеешь? В субботу очередь длиннее.");
+  await f.work(runtime, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+  });
+});

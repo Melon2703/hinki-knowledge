@@ -114,12 +114,21 @@ export function configuredTelegram(botId: number, token: string | undefined, leg
 }
 
 export async function verifyTelegram(telegram: ReturnType<typeof telegramClient>, botId: number) {
-  const signal = AbortSignal.timeout(15_000);
-  const identity = await telegram.getMe(signal);
-  if (identity.id !== botId || !identity.privateTopics || !identity.userTopics || await telegram.webhookConfigured(signal)) {
-    throw new Error("Verify Telegram bot ID, Private Topics, user topic creation and disabled webhook.");
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const identity = await telegram.getMe(AbortSignal.timeout(15_000));
+      if (identity.id !== botId || !identity.privateTopics || !identity.userTopics
+        || await telegram.webhookConfigured(AbortSignal.timeout(15_000))) {
+        throw new Error("Verify Telegram bot ID, Private Topics, user topic creation and disabled webhook.");
+      }
+      return identity;
+    } catch (error) {
+      if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
+      if (attempt === 3) throw new Error("Verify Telegram connectivity. Bot identity and webhook checks could not reach Telegram.");
+      console.error("Telegram startup check timed out or lost its connection. Retrying.");
+      await delay(1000);
+    }
   }
-  return identity;
 }
 
 export function verifyCodex(workspace: RuntimeWorkspace, cli: string | undefined) {

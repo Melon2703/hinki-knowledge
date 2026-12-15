@@ -20,5 +20,5 @@ When a contributor corrects something, compare the intended passage and exact
 sources. Replace the affected advice when the correction is clear, preserve its
 remaining rationale and qualifiers, and retain a short correction note when it
 helps explain the current advice. If the difference depends on context, keep
-both contexts. Read [synthetic examples](references/examples.md) for examples
+both contexts. Consult [synthetic examples](references/examples.md) only when needed for examples
 of questions, route intent and corrections.

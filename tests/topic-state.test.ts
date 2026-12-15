@@ -663,6 +663,45 @@ test("expert invite approval, required consent, and the release switch independe
   assert.throws(() => owner.enrollment.create("disposable_hinki_bot", true), /already has an invite or enrollment/);
 });
 
+test("self-onboarding restores the same synthetic grant only for its configured account", (t) => {
+  const { open, path, grants } = setup(t);
+  const original = open();
+  const turn = accept(original, fixture(501, 10))!;
+  finish(original, turn, "existing-test-thread");
+  const state = openTopicState(path, {
+    botId, grantFor: (id) => grants.get(id), syntheticEnrollmentAuthor: user, now: () => (date + 100) * 1000,
+  });
+  t.after(() => state.close());
+  assert.equal(state.access(user, user), undefined);
+  const legacy = state.enrollment.create("disposable_hinki_bot");
+  const invite = state.enrollment.create("disposable_hinki_bot", true);
+  const redeem = (id: number, link: string) => state.enrollment.command({
+    authorId: id, chatId: id, date, messageId: 1, updateId: 1,
+  }, "/start " + new URL(link).searchParams.get("start"), false, true);
+  assert.equal(redeem(other, invite.link), undefined);
+  assert.equal(redeem(user, legacy.link)?.card, undefined);
+  const source = redeem(user, invite.link);
+  assert.ok(source?.card);
+  const route = { chatId: user, threadId: 10 };
+  function acceptCard(notice: NonNullable<typeof source>, messageId: number) {
+    assert.ok(notice.card && notice.keyboard);
+    state.enrollment.noteCard(user, route, notice.card, messageId);
+    return state.enrollment.callback({ botId, authorId: user, route, messageId, updateId: messageId,
+      data: notice.keyboard.inline_keyboard[0][0].callback_data }, Boolean(state.access(user, user)));
+  }
+  const cloud = acceptCard(source, 2)?.next;
+  assert.ok(cloud);
+  assert.equal(state.access(user, user), undefined);
+  const web = acceptCard(cloud, 3)?.next;
+  assert.ok(web);
+  assert.equal(state.access(user, user), "fixture-grant");
+  const topicId = 1;
+  assert.equal(state.session(topicId, "runtime-fixture-v1")?.threadId, "existing-test-thread");
+  assert.equal(state.hostedResearchConsent(topicId), undefined);
+  acceptCard(web, 4);
+  assert.equal(state.hostedResearchConsent(topicId)?.command, "/consent_web_v1");
+});
+
 test("enrollment schema upgrade retains the legacy approved writer identity and cutoff", (t) => {
   const { open, path } = setup(t);
   const old = open();

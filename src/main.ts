@@ -22,7 +22,7 @@ function inspect(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     console.table(db.prepare(`
-      SELECT t.id AS turn, p.threadId AS lane, coalesce(e.status, 'queued') AS status, e.attempt,
+      SELECT t.id AS turn, p.threadId AS lane, coalesce(e.status, CASE WHEN t.finalRevision IS NULL THEN 'queued' ELSE 'completed' END) AS status, e.attempt,
         (SELECT count(*) FROM topic_turn_inputs WHERE turnId = t.id) AS batchSize,
         t.finalRevision AS revision,
         (SELECT count(*) FROM topic_outbox WHERE turnId = t.id AND state = 'sent') AS sent,
@@ -49,8 +49,11 @@ function inspect(path: string) {
         GROUP BY turnId, attempt ORDER BY max(rowid) DESC LIMIT 100
       `).all());
     }
+    const hasNativeMetrics = db.prepare("PRAGMA table_info(topic_attempt_metrics)").all()
+      .some(({ name }) => name === "nativeMetrics");
     console.log(JSON.stringify(db.prepare(`
-      SELECT turnId, attempt, batchSize, queueMs, elapsedMs, outcome, usageSnapshot, usageDelta
+      SELECT turnId, attempt, batchSize, queueMs, elapsedMs, outcome, usageSnapshot, usageDelta,
+        ${hasNativeMetrics ? "nativeMetrics" : "NULL AS nativeMetrics"}
       FROM topic_attempt_metrics ORDER BY rowid DESC LIMIT 100
     `).all(), null, 2));
   } finally { db.close(); }
@@ -90,15 +93,19 @@ async function main() {
   const botId = Number(process.env.HINKI_TOPIC_BOT_ID);
   if (!isTelegramId(botId)) throw new Error("Configure the Telegram bot ID.");
   const authorId = Number(process.env.HINKI_TOPIC_TEST_AUTHOR_ID);
+  const syntheticOnboarding = process.env.HINKI_TOPIC_SYNTHETIC_ONBOARDING === "1";
+  if (syntheticOnboarding && (real || syntheticWeb || !isTelegramId(authorId))) {
+    throw new Error("Configure the synthetic onboarding account with independent web consent.");
+  }
   const grantId = process.env.HINKI_TOPIC_TEST_GRANT_ID;
   const from = Number(process.env.HINKI_TOPIC_TEST_GRANT_FROM_MS);
-  const enrollmentEnabled = real || process.env.HINKI_TOPIC_TEST_ENROLLMENT === "1";
+  const enrollmentEnabled = real || syntheticOnboarding || process.env.HINKI_TOPIC_TEST_ENROLLMENT === "1";
   const context = process.env.HINKI_TOPIC_CONTEXT ?? "inline";
   const delayNoticeMs = Number(process.env.HINKI_TOPIC_DELAY_NOTICE_MS ?? 30_000);
   if (!["inline", "file"].includes(context) || !isTelegramId(delayNoticeMs)) throw new Error("Invalid topic runtime settings.");
 
   const openState = () => openTopicState(path, {
-    expertProcessing, botId,
+    expertProcessing, botId, syntheticEnrollmentAuthor: syntheticOnboarding ? authorId : undefined,
     grantFor: (id) => !real && id === authorId && grantId
       ? { classification: "authorized-test", id: grantId, from } : undefined,
     batching: {
@@ -137,7 +144,7 @@ async function main() {
     const state = openState();
     try {
       state.verifyIntegrity();
-      const invite = state.enrollment.create(identity.username, real);
+      const invite = state.enrollment.create(identity.username, real || syntheticOnboarding);
       console.log(invite.id);
       console.log(invite.link);
     } finally { state.close(); }
@@ -199,7 +206,7 @@ async function main() {
         if (!grant || !isTelegramId(grant.authorId) || !grant.grantId || !isTelegramId(grant.from) || grant.from > Date.now()
           || (real && !expertProcessing)) throw new Error("Configure the authorized processing grant.");
         const hostedAtStartup = syntheticWeb || (real && state.enrollment.webConsentCommand(grant.grantId));
-        const pages = !hostedAtStartup && action === "serve" && existsSync(catalog) ? loadPublicPages(catalog) : undefined;
+        const pages = !syntheticOnboarding && !hostedAtStartup && action === "serve" && existsSync(catalog) ? loadPublicPages(catalog) : undefined;
         return withTopicWorker({
           workspace, state, runtime: createCodexRuntime(workspace, settings, undefined, cli),
           authorId: grant.authorId, grantId: grant.grantId,
@@ -215,7 +222,7 @@ async function main() {
       };
       if (telegram) {
         const grant = getGrant();
-        if (!real && grant && !state.access(grant.authorId, grant.authorId)) throw new Error("The processing grant is inactive.");
+        if (!real && !syntheticOnboarding && grant && !state.access(grant.authorId, grant.authorId)) throw new Error("The processing grant is inactive.");
         console.log("Codex topic service is running. Press Ctrl+C to stop.");
         await serveTopics(telegram, state, async (processQueue) => {
           let current = grant;

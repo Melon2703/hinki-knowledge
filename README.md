@@ -53,6 +53,8 @@ pnpm bot
 
 Persist the original grant timestamp across restarts. Each runtime binds to its bot, scope, processing grant and runtime configuration. The default is GPT-6 Luna Medium with inline context. Startup overrides are `HINKI_CODEX_MODEL`, `HINKI_CODEX_REASONING_EFFORT`, and `HINKI_TOPIC_CONTEXT` (`inline` or `file`). Resolve interrupted work in its original configuration before changing these settings. The service verifies the exact CLI version and isolated official ChatGPT login. Codex inference uses cloud processing. See [provider release gate](#provider-release-gate) before real operation.
 
+On startup the worker refreshes the trusted workspace instruction files under the writer lease, after recovering any interrupted turn. It preserves the knowledge repository, SQLite state, originals and native thread mappings. Keep the same runtime root and model settings. Standalone capability and help questions receive a built-in reply. Mixed batches and messages with source material use the ordinary worker path.
+
 Ctrl+C or SIGTERM stops intake and requests cancellation. Wait for the process to exit. macOS sleep, networking interruptions and shutdown suspend intake and delivery. Telegram retains undelivered updates for up to 24 hours. When the process is running, accepted text and attachment descriptors are stored before acknowledgment. Batches use a four-second quiet window, a 15-second cap and at most 16 originals. Telegram text and exact link targets are retained. Native hosted research is available in an authorized synthetic scope or in an activated expert scope with separate web consent. [Telegram update retention](https://core.telegram.org/bots/api#getting-updates)
 
 ## Local media preparation
@@ -244,13 +246,15 @@ Commands accept an optional absolute runtime root immediately after the action. 
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm bot status` | Inspect recent turns, queue delay, elapsed time, attempts, recorded token snapshots and same-thread deltas, media state and preparation time, delivery and uncertainty. Unavailable counters are null. |
+| `pnpm bot status` | Inspect recent turns, queue delay, elapsed time, attempts, recorded token snapshots and same-thread deltas, available native turn metrics, media state and preparation time, delivery and uncertainty. Unavailable counters are null. |
 | `pnpm bot recover-running "$runtime" --writers-stopped` | Roll back a running turn after verifying the previous Codex child and any descendants have stopped. Prepared results use existing Git recovery on startup. |
 | `pnpm bot retry "$runtime" "$turn_id"` | Requeue an authorized failed turn or media preparation after fixing the cause. |
 | `pnpm bot outbox:retry "$runtime" "$turn_id" --delivery-checked` | Retry the first blocked reply chunk after checking Telegram. An uncertain delivery may produce a visible duplicate. |
 | `pnpm bot backup "$runtime" "$checkpoint"` | With the service and any orphaned writers stopped, save a consistent SQLite snapshot including public evidence, projected originals and renditions, private media objects and committed Git history to a new private directory outside the runtime and checkout. |
 | `pnpm bot restore "$new_runtime" "$checkpoint"` | Restore to a new private directory in the same scope. Verify SQLite integrity, Git history, media hashes and parent references, and current knowledge. Leave the restore offline for inspection. |
 | `pnpm bot restore:release "$runtime" --reconciled-live-state` | After an authorized replacement, release the offline hold. Keep the runtime at the original registered path. |
+
+An attempt numbered zero with outcome `built-in` used zero model calls. For completed SDK attempts, `nativeMetrics` may include distinct response count, native per-turn token usage, and the first and last available subscription-limit snapshots with their observation and reset times. The snapshots report account-level utilization. They do not measure a turn's quota charge or a monetary cost. The SDK token counters remain available if the local rollout is missing, outside the bounded read, or incompatible.
 
 Stop the service for retry and recovery. If authentication or quota pauses the service, restore access and inspect durable state before retrying. If the CLI stopped without verified writer shutdown, check the old process tree before recovery. Unexpected HEAD, corrupt data or a commit interrupted by revocation require inspection of the protected state. Keep a copy for recovery and avoid resetting a work tree with an unknown writer. Resolve disk space problems before restarting. For missing or corrupt ready media, restore and verify a coordinated checkpoint before enabling service. After a power loss, stale host `prepare-*` and `media-*` staging files may contain private data. With the service stopped, confirm that no preparation process remains before disposing of those unreferenced staging copies.
 

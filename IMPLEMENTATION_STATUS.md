@@ -4,7 +4,7 @@ Plan v2.6 · 2026-12-15
 
 Checkout `main` at `340fe70` with the expert onboarding and startup changes.
 
-Current assignment **Expert onboarding and startup simplification — engineering PASS**
+Current assignment **Telegram session cost and Knowledge Engineer behavior — deterministic engineering PASS**
 
 Next eligible action **Run synthetic Telegram UX acceptance on the intended clients. Confirm provider entitlement and obtain separate founder production release authorization before issuing a real invitation.**
 
@@ -27,6 +27,13 @@ Next eligible action **Run synthetic Telegram UX acceptance on the intended clie
 | Attribution correction | PASS, one synthetic turn | Original Dadi relationship error was in canonical Markdown only. A fresh Iori turn kept firsthand, reported and recommended material separate in both Telegram text and Git. |
 | Final Telegram acceptance | UNVERIFIED | [Owner scenario](README.md#final-pre-pilot-telegram-acceptance) is ready. |
 | Expert pilot and publication | UNVERIFIED | Verify the intended account's entitlement for this unattended workflow, then obtain separate founder production release authorization and the applicable contributor consents. Publication requires separate authorization. |
+
+## Telegram session cost and Knowledge Engineer behavior
+
+- Standalone exact help questions use a built-in reply with a durable outbox, no model attempt, and no source projection or knowledge edit. Mixed messages still use the native thread. The worker refreshes trusted instructions under the writer lock after recovery while retaining the existing writer key and native mappings.
+- The status command exposes native per-turn response counts, token usage and available limit snapshots when the bounded local rollout reader can attribute them to a completed SDK attempt. The reader reproduced four calls, 59,551 input tokens and 440 output tokens from the audited historical turn. Account-level snapshots do not measure a per-turn quota charge.
+- The repository check passed with 78 tests passing, zero failures and one skip because the Darwin process table was unavailable. No new model calls or semantic benchmarks ran.
+- **UNVERIFIED in live service.** The existing synthetic service owns the writer lock and still has the old deployed instructions. The refresh path passed offline; it applies on the next authorized startup after recovery. Live response wording, sandbox editing behavior after the instruction refresh, and resulting token savings were not remeasured.
 
 ## Expert onboarding and startup evidence
 
