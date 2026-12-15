@@ -68,12 +68,29 @@ function attachmentOf(message: Record<string, unknown>): TelegramAttachment | un
 }
 
 export type TopicRoute = { chatId: number; threadId: number | null };
+export type InlineKeyboard = { inline_keyboard: { text: string; callback_data: string }[][] };
 
 function threadOf(message: Record<string, unknown>) {
   const { message_thread_id: id, is_topic_message: marked } = message;
   if (marked !== undefined && typeof marked !== "boolean") return;
   if (isTelegramId(id)) return id;
   if (id === undefined && marked !== true) return null;
+}
+
+export function privateTopicCallback(update: unknown) {
+  if (!isRecord(update) || !isTelegramId(update.update_id) || !isRecord(update.callback_query)) return;
+  const { id, from, message, data } = update.callback_query;
+  if (typeof id !== "string" || !id.length || id.length > 128) return;
+  const base = { id, updateId: update.update_id };
+  if (!isRecord(from) || from.is_bot !== false || !isTelegramId(from.id)
+    || !isRecord(message) || !isTelegramId(message.date) || !isTelegramId(message.message_id)
+    || !isRecord(message.chat) || message.chat.type !== "private" || message.chat.id !== from.id
+    || !isRecord(message.from) || message.from.is_bot !== true || !isTelegramId(message.from.id)
+    || typeof data !== "string" || Buffer.byteLength(data) > 64) return base;
+  const threadId = threadOf(message);
+  if (threadId === undefined) return base;
+  return { ...base, interaction: { authorId: from.id, botId: message.from.id, messageId: message.message_id,
+    route: { chatId: from.id, threadId }, data } };
 }
 
 function replyReference(message: unknown) {
@@ -163,11 +180,12 @@ export class TelegramError extends Error {
   }
 }
 
-export type ReplyOptions = { forceReply?: boolean };
+export type ReplyOptions = { forceReply?: boolean; keyboard?: InlineKeyboard; silent?: boolean };
 
 export function telegramClient(token: string) {
   async function call(
-    method: "getUpdates" | "sendMessage" | "sendChatAction" | "getMe" | "getWebhookInfo" | "getFile",
+    method: "getUpdates" | "sendMessage" | "sendChatAction" | "getMe" | "getWebhookInfo" | "getFile"
+      | "answerCallbackQuery" | "editMessageReplyMarkup" | "editMessageText" | "deleteMessage" | "setMyCommands",
     body: Record<string, unknown>,
     timeout: number,
     signal: AbortSignal,
@@ -199,8 +217,9 @@ export function telegramClient(token: string) {
   async function send(route: TopicRoute, text: string, signal: AbortSignal, options?: ReplyOptions) {
     return call("sendMessage", {
       ...routeParameters(route), text, link_preview_options: { is_disabled: true },
-      reply_markup: options?.forceReply ? { force_reply: true, input_field_placeholder: "Всё верно или ваша поправка" } : undefined,
-    }, 10_000, signal);
+      disable_notification: options?.silent || undefined,
+      reply_markup: options?.keyboard ?? (options?.forceReply ? { force_reply: true, input_field_placeholder: "Всё верно или ваша поправка" } : undefined),
+    }, options?.silent ? 3_000 : 10_000, signal);
   }
 
   function isPrivateDelivery(result: unknown, chatId: number): result is Record<string, unknown> & { message_id: number } {
@@ -246,7 +265,7 @@ export function telegramClient(token: string) {
     },
     async getUpdates(offset: number | undefined, timeout: number, signal: AbortSignal, topics = false) {
       const result = await call("getUpdates", {
-        offset, timeout, allowed_updates: topics ? ["message", "edited_message"] : ["message"],
+        offset, timeout, allowed_updates: topics ? ["message", "edited_message", "callback_query"] : ["message"],
       }, (timeout + 10) * 1000, signal);
       if (!Array.isArray(result)) throw new Error("Invalid Telegram update batch.");
       return result as unknown[];
@@ -269,12 +288,29 @@ export function telegramClient(token: string) {
       const result = await send({ chatId, threadId: null }, text, signal, options);
       if (isPrivateDelivery(result, chatId)) return result.message_id;
     },
-    async replyToTopic(route: TopicRoute, text: string, signal: AbortSignal) {
-      const result = await send(route, text, signal);
+    async replyToTopic(route: TopicRoute, text: string, signal: AbortSignal, options?: ReplyOptions) {
+      const result = await send(route, text, signal, options);
       if (!isPrivateDelivery(result, route.chatId) || threadOf(result) !== route.threadId) {
         throw new Error("Telegram did not confirm the requested delivery route.");
       }
       return result.message_id;
+    },
+    async answerCallback(id: string, text: string, signal: AbortSignal) {
+      await call("answerCallbackQuery", { callback_query_id: id, text, cache_time: 0 }, 2_000, signal);
+    },
+    async setContributorMenu(signal: AbortSignal) {
+      await call("setMyCommands", { scope: { type: "all_private_chats" },
+        commands: [{ command: "start", description: "Настройки и помощь" }] }, 3_000, signal);
+    },
+    async removeButtons(chatId: number, messageId: number, signal: AbortSignal) {
+      await call("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId,
+        reply_markup: { inline_keyboard: [] } }, 3_000, signal);
+    },
+    async editProgress(chatId: number, messageId: number, text: string, signal: AbortSignal) {
+      await call("editMessageText", { chat_id: chatId, message_id: messageId, text }, 3_000, signal);
+    },
+    async deleteProgress(chatId: number, messageId: number, signal: AbortSignal) {
+      await call("deleteMessage", { chat_id: chatId, message_id: messageId }, 3_000, signal);
     },
     async typeInTopic(route: TopicRoute, signal: AbortSignal) {
       const result = await call("sendChatAction", { ...routeParameters(route), action: "typing" }, 3_000, signal);

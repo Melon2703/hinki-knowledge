@@ -33,9 +33,9 @@ pnpm bot auth
 pnpm bot
 ```
 
-Persist the original grant timestamp across restarts. Each runtime binds to its bot, scope, processing grant and runtime configuration. The default is GPT-6 Luna Medium with inline context. Startup overrides are `HINKI_CODEX_MODEL`, `HINKI_CODEX_REASONING_EFFORT`, and `HINKI_TOPIC_CONTEXT` (`inline` or `file`). Resolve interrupted work in its original configuration before any change. The service verifies the exact CLI version and isolated official login. Codex inference uses cloud processing. OpenAI documents subscription sign-in, directs programmatic CLI workflows to API key authentication, and restricts automated extraction under its consumer terms. Confirm that this unattended Telegram workflow is permitted on the intended subscription before real release. The service uses the agreed ChatGPT login path. [Codex authentication](https://learn.chatgpt.com/docs/auth), [OpenAI consumer terms](https://openai.com/en-GB/policies/row-terms-of-use/)
+Persist the original grant timestamp across restarts. Each runtime binds to its bot, scope, processing grant and runtime configuration. The default is GPT-6 Luna Medium with inline context. Startup overrides are `HINKI_CODEX_MODEL`, `HINKI_CODEX_REASONING_EFFORT`, and `HINKI_TOPIC_CONTEXT` (`inline` or `file`). Resolve interrupted work in its original configuration before changing these settings. The service verifies the exact CLI version and isolated official ChatGPT login. Codex inference uses cloud processing. See [provider release gate](#provider-release-gate) before real operation.
 
-Ctrl+C or SIGTERM stops intake and requests cancellation. Wait for the process to exit. macOS sleep, networking interruptions and shutdown suspend intake and delivery. Telegram retains undelivered updates for up to 24 hours. When the process is running, accepted text and attachment descriptors are stored before acknowledgment. Batches use a four-second quiet window, a 15-second cap and at most 16 originals. Telegram text and exact link targets are retained. A trusted local catalog enables bounded public-page research when the agent needs it. [Telegram update retention](https://core.telegram.org/bots/api#getting-updates)
+Ctrl+C or SIGTERM stops intake and requests cancellation. Wait for the process to exit. macOS sleep, networking interruptions and shutdown suspend intake and delivery. Telegram retains undelivered updates for up to 24 hours. When the process is running, accepted text and attachment descriptors are stored before acknowledgment. Batches use a four-second quiet window, a 15-second cap and at most 16 originals. Telegram text and exact link targets are retained. Native hosted research is available in an authorized synthetic scope or in an activated expert scope with separate web consent. [Telegram update retention](https://core.telegram.org/bots/api#getting-updates)
 
 ## Local media preparation
 
@@ -67,28 +67,142 @@ The program runs media tools through a macOS profile that denies network access 
 
 ## Public link retrieval and research
 
-The pinned Luna SDK can use hosted search and open public pages. In ordinary contributor sessions it is disabled because reported search events arrive after dispatch, where the host cannot enforce a disclosure policy. The host exposes only public pages from a trusted operator-maintained catalog. The agent can request one catalog entry per useful batch. The host matches its exact key, opens the approved URL, records the result independently of the model and passes the resulting evidence to the next run. Arbitrary search terms and newly supplied URLs outside the catalog stay inside the conversation. A missing catalog leaves research unavailable.
+### Native hosted research
 
-Before starting an authorized synthetic service, create `"$runtime/host/public-pages.json"` as an owner-controlled file. For a harmless compatibility check, use:
+Luna can search, open previously unknown public URLs, discover additional
+sources and compare them in the same native turn and Telegram topic. No URL
+catalog is needed. The Codex shell remains offline under the existing
+filesystem profile. Websites may deny access and a hosted result may come
+from an index. [Codex sandbox and permissions](https://learn.chatgpt.com/docs/agent-approvals-security)
 
-```json
-[
-  {"key":"iana-example","label":"IANA","url":"https://www.iana.org/help/example-domains"}
-]
-```
+For expert scopes, web research requires the bound contributor's explicit
+`/consent_web_v1` in addition to the v2 source/rights and cloud consents
+and the existing owner activation. New contributors open the invitation and tap Telegram’s Start button.
+Already enrolled contributors can open the bot menu and select **Настройки и помощь**.
+The bot displays the complete terms and separate accept and decline buttons.
+The host retains each recorded choice, the exact terms and the original
+Telegram prompt binding. The existing v2 terms and
+records are preserved. A future material change must use a new web consent
+command and require a new acceptance. Expert processing can continue with
+hosted research disabled if the contributor declines, withdraws the optional
+permission or has yet to accept. Settings allow the contributor to revisit
+the complete terms and change their web decision.
+There is no expert web environment switch. The host checks the active grant
+and applicable web consent at dispatch. Revoking access stops subsequent
+processing, while already-dispatched requests may complete.
 
-For owner acceptance, configure the genuine public publisher and exact public page to be tested. Use canonical HTTPS URLs without credentials, custom ports, query strings or fragments. Only registered redirect destinations are followed. Connections use a validated, pinned public IPv4 address with normal TLS name validation. IPv6-only pages, authentication, non-text content, blocked redirects, oversized responses and timeouts return unavailable. The host makes cookie-free requests and retains the requested and final URLs, publisher, title where present, retrieval time, response hash and bounded text. Successful snapshots may be reused for up to 24 hours. Catalog URLs are the entire outbound payload selection. Arrange a deliberate catalog review before enabling research in a restored scope. Checkpoints retain evidence and pending lookup state, while the catalog remains operator configuration.
+The web terms explain that queries and URLs are generated using conversation
+context and may go to external search providers and sites. The runtime
+instructs Luna to disclose only necessary public information and exclude
+personal data, private or signed URLs, unpublished materials, credentials and
+irrelevant conversation details. This is behavioral guidance. The SDK reports
+native search events after dispatch and Hinki cannot guarantee that every query
+excludes confidential context. The consent acknowledges accidental disclosure
+risk and does not authorize intentional disclosure of confidential material.
+[OpenAI explanation of third-party search data flows in ChatGPT](https://help.openai.com/en/articles/9237897-searching-the-web-with-chatgpt)
+
+For a synthetic acceptance run, set `HINKI_TOPIC_SYNTHETIC_WEB=1` in a fresh
+isolated synthetic runtime with its own test bot and official Codex login. Use
+fabricated material and public information. The setting forms part of the
+synthetic writer binding. Use the same setting for restart, retry and recovery.
+New roots install the current agent instructions. The turn-level attribution
+and research instructions also apply in existing roots.
+
+### Evidence and optional catalog fallback
+
+The host matches new Markdown citations against completed SDK web events.
+For linked or cited results it retains the URL, publisher hostname, title,
+receipt time, and the bounded provider snippet or metadata in SQLite and in
+the read-only source projection. Expert evidence records the applicable web
+consent version. A hosted snippet establishes what the provider returned.
+For metadata-only events such as a title or line count, the saved evidence
+can establish source identity but does not establish page contents. The agent
+reports what it actually read and separates interpretation from evidence.
+Receipt time does not establish an origin fetch or a publisher update.
+Backups retain the evidence and projections. `pnpm bot status` reports
+counts without logging queries or source text.
+
+Where native research is unavailable, an operator can still configure the
+existing optional `"$runtime/host/public-pages.json"` catalog. The host uses
+canonical HTTPS URLs without credentials, ports, queries or fragments. It
+follows only registered redirects, pins a validated public IPv4 address,
+validates TLS and sends no cookies. This path retains extracted text and a body
+hash for the response it actually retrieved, subject to the size and excerpt
+limits. The catalog remains optional operator configuration and is absent
+from checkpoint restores.
+
+### Provider release gate
+
+OpenAI supports Codex sign-in through ChatGPT and documents non-interactive
+CLI use. Its authentication guidance directs programmatic CLI workflows to
+API keys. The consumer terms restrict automatic or programmatic extraction
+of data or output, and Codex sign-in remains subject to the agreement and
+privacy policy for the selected account. These documents do not establish
+permission for Hinki's unattended Telegram service on the intended personal
+subscription. Confirm that exact workflow and account terms before enabling
+real processing. The configured path remains official ChatGPT login.
+[Using Codex with your ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) ·
+[Codex authentication](https://learn.chatgpt.com/docs/auth) ·
+[Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) ·
+[Consumer Terms of Use](https://openai.com/policies/row-terms-of-use/) ·
+[Service Terms](https://openai.com/policies/service-terms/)
 
 ## Expert enrollment and activation
 
 Expert onboarding and processing require separate owner authorization under the implementation plan. Processing is disabled by default. Configure an external expert root, e.g. `HINKI_TOPIC_SCOPE=expert:pilot`, and a Telegram destination separate from synthetic operation. The initial service supports one expert grant per workspace. To reuse the legacy bot, verify the current legacy archive, stop all old writers and pollers, and set `HINKI_TOPIC_LEGACY_CUTOVER=1` in the expert configuration after founder authorization. The old SQLite archive and queue remain separate. The shared lease covers this checkout's historical and current startup paths. Stop pollers in other checkouts or hosts as part of cutover.
 
 - Run `pnpm bot init`, then `pnpm bot invite:create` from a stopped service. The one-time invite link appears at creation. Send it privately after authorization.
-- Run `pnpm bot serve` with real processing disabled for host-only onboarding. Telegram records separate v2 retention/rights and cloud-processing consent actions after delivering their terms. An earlier activation requires the updated consents and a fresh owner authorization. `pnpm bot invite:list` reports invite ID and consent count without the link.
+- Run `pnpm bot serve` with real processing disabled for host-only onboarding. Telegram presents the v2 source and cloud terms separately and then offers optional web consent. Declining a required consent leaves the contributor pending. Declining web search leaves ordinary processing available once the owner authorizes it. Legacy activations that lack current v2 terms require renewed acceptance and owner authorization. `pnpm bot invite:list` shows the current acceptance count and whether web consent exists.
 - After the release checks, confirm the enrolled account through your intended private contact and stop the service. Record owner authorization with `pnpm bot access:activate "$runtime" "$invite_id" --owner-authorized-release`. Enable processing explicitly with `HINKI_TOPIC_REAL_PROCESSING=1`, initialize official login for that isolated root, and restart. Only messages from the bound account dated after the activation second can enter the expert queue.
 - Use `pnpm bot invite:revoke "$runtime" "$invite_id"` for an unused invite or `pnpm bot access:revoke "$runtime" "$invite_id"` for enrolled access. These commands can run while serving. A revoked enrollment can be replaced before first activation. A different contributor after activation requires a separate scope, workspace and Telegram destination. An already-dispatched external request may complete while revocation takes effect.
 
 To exercise the invitation UX with a disposable bot, set `HINKI_TOPIC_TEST_ENROLLMENT=1` in synthetic configuration and use a separate pending test account. Only the configured synthetic grant receives processing access in this mode.
+
+## Telegram controls and live activity
+
+The private-chat menu entry **Настройки и помощь** opens the current settings
+or onboarding step. Contributors can read the terms, accept or decline each
+consent, change their web permission, check the current topic's processing
+status and get help with a stalled turn. The status check does not start
+another turn or resend a reply.
+The owner still approves activation, handles withdrawal of essential consents
+and inspects failed turns before retry. The previous commands remain available
+for compatibility. Ordinary chat and media intake continue in Private Topics.
+
+Callbacks are handled entirely by the host. The database binds a button to
+its enrollment, bot, sender, exact chat and topic, delivered message, screen
+and current terms. A decision is recorded before Telegram receives the success
+acknowledgment. A superseded or inaccessible message cannot change permission.
+If Telegram fails to replace a screen, reopen settings from the menu. On restore,
+previous buttons are invalidated while the recorded consent decisions remain.
+
+The service keeps one silent, editable temporary status per active topic.
+Queue feedback is based on saved inputs. Media labels reflect actual processing
+steps, and the web label appears during a host fetch or when the Codex stream
+reports an active web item. The service throttles messages and edits and falls
+back to Telegram typing when a progress message cannot be maintained.
+Status text never includes model drafts, search queries or tool output.
+Final replies are delivered from the existing outbox after the durable turn
+procedure. Status messages are deleted as their topic becomes idle and during
+graceful shutdown. The next service start retries cleanup for saved message
+IDs. A Telegram timeout after accepting a send can leave a status whose ID the
+host never received. Cleanup in that case may require deleting it in Telegram.
+A web permission change prevents future dispatch with the old setting. If
+cancellation leaves the writer's shutdown unconfirmed, use the existing owner
+recovery procedure before replaying the turn.
+
+Telegram documents `sendMessageDraft` for private threads as a 30-second
+preview, with normal sending required to persist a final answer. It does not
+document an explicit way to dismiss an active text draft immediately after
+completion. The editable-message path was chosen for explicit cleanup and
+known message IDs. Native client rendering and delivery are part of owner
+acceptance. The UI follows the single activity-status pattern documented by
+OpenClaw and the visible task progress pattern in ChatGPT Deep Research.
+[Telegram Bot API](https://core.telegram.org/bots/api#sendmessagedraft) ·
+[Telegram bot features](https://core.telegram.org/bots/features) ·
+[OpenClaw Telegram messaging](https://docs.openclaw.ai/channels/telegram/messaging) ·
+[OpenClaw progress drafts](https://docs.openclaw.ai/concepts/progress-drafts) ·
+[ChatGPT Deep Research](https://help.openai.com/en/articles/10500283-deep-research-in-chatgpt)
 
 ## Status, recovery and checkpoints
 
@@ -124,6 +238,55 @@ Start one authorized synthetic service on the intended Mac after the engineering
 2. Send a real Telegram voice note with Georgian place names, an ordered route, time and a weather qualifier. Compare the original with the timestamped transcript and run a correction. Send a representative document. Check text, page or section attribution and the response to unreadable material.
 3. Configure a registered public page and request a fact from the exact URL in Telegram. Check the saved evidence, public URL and date in the reply, a source citation in any knowledge edit, and a clear response for an unregistered URL. Send a captioned synthetic photo with a detail visible only in its pixels. Check the observed detail, source attribution and preservation of the original.
 4. Restart and continue the existing topic. Inspect `pnpm bot status`, check the committed revisions and source IDs, and verify a consistent offline checkpoint restore including photo and public evidence. Check that replies carry useful answers and preserve uncertainty, with no internal paths or source IDs.
+
+## Telegram UX acceptance
+
+Use an authorized disposable bot with Private Topics, `HINKI_TOPIC_TEST_ENROLLMENT=1`
+and a test invite for a pending account separate from the synthetic processing
+account. Keep expert operation disabled.
+
+1. From the pending account, open the invite and tap **Start**. Decline one
+   required consent, reopen it through settings, then accept both required
+   terms. Decline web research, open its terms again and change the choice.
+   Tap an older button again and check the status and history stay correct.
+   Confirm the account is still pending owner authorization.
+2. From the authorized synthetic processing account, send a short burst and
+   a longer synthetic voice note or document in one topic. While it runs,
+   send a message in a second topic. Look for an immediate silent receipt,
+   a queued status in the other topic and at most one temporary status per
+   topic. A short phase can be skipped by the update throttle.
+3. With synthetic hosted web enabled, send a public research question. Check
+   that labels reflect visible activity and that only the final durable reply
+   remains after delivery. Stop the service during synthetic work and verify
+   cleanup on shutdown or restart. Check the presentation on the intended
+   Telegram clients.
+
+## Final pre-pilot Telegram acceptance
+
+Use an authorized disposable synthetic bot and a fresh synthetic runtime
+with `HINKI_TOPIC_SYNTHETIC_WEB=1`. Keep the examples fabricated. The expert
+consent gate is covered separately by the deterministic tests.
+
+1. In a new topic, send `https://www.bipm.org/en/measurement-units/si-prefixes`
+   and ask «Открой эту страницу и найди независимый официальный источник, чтобы
+   проверить, что означают самые новые приставки СИ. Сохрани короткую
+   справку и скажи, что удалось прочитать». Do not register the URL. Look for
+   discovery and comparison with an additional authoritative source, working
+   public links, matching saved evidence and an honest description of access.
+2. In a trip topic, say «Осенью для семей с детьми обычно выбираю жильё у
+   вымышленной станции Нори, хотя у озера красивее». When the engineer asks
+   why the choice changes, reveal that the last shuttle leaves before dinner,
+   the last 600 metres have no sidewalk, and a family travelling by car that
+   wants quiet may prefer the lake. Look for one focused question and preserved
+   decision conditions.
+3. In a different topic, ask where to stay for an autumn trip with children
+   and no car. Expect use of the saved shuttle and walking constraints.
+4. In the first topic add «Мы прошли этот участок днём. Знакомая сказала, что
+   её группу вечером развернули у озера. Я советую без машины возвращаться
+   до последнего шаттла». Check the reply and Markdown for firsthand walking,
+   a secondhand report and advice as separate claims. The participants'
+   relationships and group composition are unspecified. Check that the
+   response avoids unnecessary personal questions.
 
 ## Focused media isolation check
 

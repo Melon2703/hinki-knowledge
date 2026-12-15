@@ -12,6 +12,8 @@ import { openInbox } from "../src/inbox.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { MediaSizeError, privateTopicUpdate, telegramClient } from "../src/telegram.ts";
+import type { InlineKeyboard } from "../src/telegram.ts";
+import { clearTopicProgress, topicProgress } from "../src/topic-progress.ts";
 
 const botId = 42;
 const user = 5_000_000_001;
@@ -132,7 +134,7 @@ test("topic polling retains exact ordered originals and scoped reply metadata be
   assert.doesNotMatch(JSON.stringify(errors.mock.calls.map((call) => call.arguments)), /CANARY/);
   const turns = state.pendingTurns();
   assert.deepEqual(turns.map(({ topicId }) => state.topic(topicId)?.topicKey), ["thread:10", "thread:20", "default", "thread:10", "thread:10"]);
-  assert.deepEqual(calls[0].allowed_updates, ["message", "edited_message"]);
+  assert.deepEqual(calls[0].allowed_updates, ["message", "edited_message", "callback_query"]);
   const editInput = state.turnInputs(turns[4].id)[0];
   assert.equal(editInput.source.text, "FIXTURE_EDIT");
   assert.equal(editInput.editedFrom, turns[0].id);
@@ -463,6 +465,125 @@ test("pending enrollment and separate versioned consents stay outside the archiv
   ]);
   assert.deepEqual(state.enrollment.list().map(({ status, consents }) => [status, consents]),
     [["expired", 0], ["revoked", 0], ["enrolled", 2]]);
+});
+
+test("native consent cards bind actions to the delivered bot message and persist before callback acknowledgment", async (t) => {
+  const { open, path } = setup(t);
+  const state = open();
+  const invite = state.enrollment.create("disposable_hinki_bot");
+  const token = new URL(invite.link).searchParams.get("start");
+  const stop = new AbortController();
+  const reader = new DatabaseSync(path, { readOnly: true });
+  t.after(() => reader.close());
+  const cards: { id: number; text: string; keyboard: InlineKeyboard }[] = [];
+  const acks: string[] = [];
+  const removed: number[] = [];
+  let persistedAtAck: unknown;
+  const ticket = (index: number, action: string, update: number, overrides: Record<string, unknown> = {}) => {
+    const shown = cards[index];
+    const data = shown.keyboard.inline_keyboard.flat().find((button) => button.callback_data.endsWith(":" + action))!.callback_data;
+    return { update_id: update, callback_query: { id: String(update), from: { id: other, is_bot: false }, data,
+      message: { message_id: shown.id, date, message_thread_id: 10, chat: { type: "private", id: other },
+        from: { id: botId, is_bot: true }, ...overrides } } };
+  };
+  let poll = 0;
+  await pollTopicIntake({
+    async getUpdates() {
+      switch (poll++) {
+        case 0: return [fixture(20, 10, { text: "/start " + token, chat: { id: other, type: "private" },
+          from: { id: other, is_bot: false } })];
+        case 1: return [ticket(0, "yes", 121, { message_thread_id: 11 }),
+          ticket(0, "yes", 122, { from: { id: 99, is_bot: true } }),
+          ticket(0, "yes", 123, { chat: { id: user, type: "private" } }), ticket(0, "yes", 124)];
+        case 2: return [ticket(0, "no", 125), ticket(1, "yes", 126)];
+        case 3: return [ticket(2, "no", 127)];
+        case 4:
+          assert.equal(state.enrollment.activate(invite.id), true);
+          assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
+          return [ticket(3, "web", 128)];
+        case 5: return [ticket(4, "yes", 129)];
+        case 6:
+          assert.equal(state.enrollment.webConsentCommand(invite.id), "/consent_web_v1");
+          return [ticket(5, "web", 130)];
+        case 7: return [ticket(6, "no", 131)];
+        case 8: return [ticket(7, "status", 132)];
+        default: stop.abort(); return [];
+      }
+    },
+    async replyToTopic(route, text, _abort, options) {
+      assert.deepEqual(route, { chatId: other, threadId: 10 });
+      assert.ok(options?.keyboard);
+      assert.doesNotMatch(text, /\/consent_\w+_v\d+|hinki_[a-zA-Z0-9_-]{32}/);
+      const id = 500 + cards.length;
+      cards.push({ id, text, keyboard: options.keyboard });
+      return id;
+    },
+    async answerCallback(id, text) {
+      acks.push(text);
+      if (id === "124") {
+        persistedAtAck = reader.prepare("SELECT decision, terms, messageId FROM topic_enrollment_cards WHERE updateId = 124").get();
+      }
+    },
+    async removeButtons(_chatId, id) { removed.push(id); },
+  }, state, AbortSignal.any([stop.signal, signal()]));
+  assert.equal(acks.filter((ack) => ack.includes("недоступна")).length, 4);
+  assert.equal(removed.length, 7);
+  assert.match(acks.at(-1) ?? "", /Доступ пока закрыт/);
+  assert.ok(persistedAtAck && typeof persistedAtAck === "object");
+  assert.equal((persistedAtAck as { decision: string }).decision, "accept");
+  assert.equal((persistedAtAck as { messageId: number }).messageId, cards[0].id);
+  assert.match(String((persistedAtAck as { terms: string }).terms), /сохранять присланные/);
+  assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
+  assert.equal(state.enrollment.activeGrant(other)?.id, invite.id);
+  assert.match(cards[2].text, /не может проверить каждый/);
+  assert.deepEqual(reader.prepare(`SELECT decision FROM topic_enrollment_cards
+    WHERE screen = '/consent_web_v1' AND decision IS NOT NULL ORDER BY rowid`).all().map((row) => row.decision),
+  ["decline", "accept", "decline"]);
+  assert.equal(state.pendingTurns().length, 0);
+});
+
+test("temporary progress is routed, throttled, ignores a stale turn and clears durable handles", async (t) => {
+  const { open, grants, advance } = setup(t, { quietMs: 4_000, capMs: 15_000 });
+  const state = open();
+  const a = accept(state, fixture(201, 11))!;
+  const b = accept(state, fixture(202, 22))!;
+  const heads = state.progressHeads();
+  let now = 0;
+  const calls: unknown[][] = [];
+  const transport = {
+    async replyToTopic(route: { threadId: number | null }, text: string, _signal: AbortSignal, options?: { silent?: boolean }) {
+      calls.push(["send", route.threadId, text, options?.silent]);
+      return 500 + route.threadId!;
+    },
+    async editProgress(_chat: number, id: number, text: string) { calls.push(["edit", id, text]); },
+    async deleteProgress(_chat: number, id: number) { calls.push(["delete", id]); },
+    async typeInTopic() { assert.fail("Typing fallback is unnecessary."); },
+  };
+  const update = topicProgress(transport, state, () => now);
+  await update(undefined, signal());
+  await update(undefined, signal());
+  assert.deepEqual(calls, [["send", 11, "Сообщение получено…", true], ["send", 22, "Сообщение получено…", true]]);
+  const active = { topicId: heads[0].topicId, turnId: a, phase: "voice" as const };
+  await update(active, signal());
+  assert.equal(calls.length, 2);
+  advance(3_000);
+  now += 3_000;
+  await update({ ...active, turnId: b }, signal());
+  await update(active, signal());
+  assert.deepEqual(calls.at(-1), ["edit", 522, "Сообщение в очереди…"]);
+  now += 2_000;
+  await update(active, signal());
+  assert.deepEqual(calls.at(-1), ["edit", 511, "Расшифровываю аудио…"]);
+  finish(state, a, "thread-a");
+  now += 2_000;
+  await update(active, signal());
+  assert.deepEqual(calls.at(-1), ["delete", 511]);
+  grants.delete(user);
+  await clearTopicProgress({ ...transport, async deleteProgress() { throw new Error("Network unavailable"); } }, open());
+  assert.equal(state.progressMessages()[0]?.messageId, 522);
+  await clearTopicProgress(transport, open());
+  assert.deepEqual(calls.at(-1), ["delete", 522]);
+  assert.deepEqual(state.progressMessages(), []);
 });
 
 test("expert processing requires both consents, owner activation and post-activation input, and observes live revocation", (t) => {

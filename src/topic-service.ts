@@ -10,6 +10,8 @@ import { pollTopicIntake } from "./topic-bot.ts";
 import type { openTopicState } from "./topic-state.ts";
 import { isTelegramId, telegramClient } from "./telegram.ts";
 import type { withTopicWorker } from "./topic-worker.ts";
+import { clearTopicProgress, topicProgress } from "./topic-progress.ts";
+import type { TopicActivity } from "./topic-progress.ts";
 
 const data = fileURLToPath(new URL("../data/", import.meta.url));
 
@@ -138,22 +140,35 @@ type Worker = Parameters<Parameters<typeof withTopicWorker>[1]>[0];
 export async function serveTopics(telegram: ReturnType<typeof telegramClient>, state: ReturnType<typeof openTopicState>,
   worker: Worker | undefined, enrollmentEnabled: boolean, shutdown: AbortController) {
   const { signal } = shutdown;
+  if (enrollmentEnabled) await telegram.setContributorMenu(signal).catch(() => undefined);
+  let activity: TopicActivity | undefined;
+  const updateProgress = topicProgress(telegram, state);
+  async function showProgress() {
+    while (!signal.aborted) {
+      await updateProgress(activity, signal);
+      await delay(400, undefined, { signal });
+    }
+  }
   async function processQueue(active: Worker) {
     while (!signal.aborted) {
       if (await active.deliverNext(telegram, signal)) continue;
       if (signal.aborted) break;
-      if (await active.runNext(AbortSignal.any([signal, AbortSignal.timeout(180_000)]))) continue;
+      try {
+        if (await active.runNext(AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
+          (status) => { activity = status; })) continue;
+      } finally { activity = undefined; }
       await delay(250, undefined, { signal });
     }
   }
   const tasks = [pollTopicIntake(telegram, state, signal, enrollmentEnabled, worker !== undefined)];
-  if (worker) tasks.push(processQueue(worker));
+  if (worker) tasks.push(processQueue(worker), showProgress());
   const results = await Promise.allSettled(tasks.map(async (task) => {
     try { await task; }
     catch (error) {
       if (!(signal.aborted && error instanceof Error && error.name === "AbortError")) throw error;
     } finally { shutdown.abort(); }
   }));
+  await clearTopicProgress(telegram, state);
   const failure = results.find((result) => result.status === "rejected");
   if (failure) throw failure.reason;
 }

@@ -63,7 +63,8 @@ function readKnowledgeFile(root: string, path: string) {
   return { record: { path, metadata, body }, bytes };
 }
 
-export function validateKnowledge(workspace: RuntimeWorkspace, before?: KnowledgeBaseline): KnowledgeBaseline {
+export function validateKnowledge(workspace: RuntimeWorkspace, before?: KnowledgeBaseline,
+  newSources: ReadonlyMap<string, string> = new Map()): KnowledgeBaseline {
   const protectedDigest = protectedWorkspaceDigest(workspace);
   if (before && protectedDigest !== before.protectedDigest) throw Error("Protected workspace content changed");
   if (!lstatSync(workspace.knowledge).isDirectory() || realpathSync(workspace.knowledge) !== workspace.knowledge) {
@@ -96,7 +97,7 @@ export function validateKnowledge(workspace: RuntimeWorkspace, before?: Knowledg
 
   const originals = new Map<string, string>();
   function sourceText(id: string) {
-    if (!originals.has(id)) originals.set(id, readProjectedSource(workspace, id));
+    if (!originals.has(id)) originals.set(id, newSources.get(id) ?? readProjectedSource(workspace, id));
     return originals.get(id)!;
   }
   for (const { body, metadata } of records.values()) {

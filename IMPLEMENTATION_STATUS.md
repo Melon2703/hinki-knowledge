@@ -2,11 +2,11 @@
 
 Plan v2.6 · 2026-12-15
 
-Checkout `main` at `c74406f` with uncommitted Stage 2.4 follow-up changes.
+Checkout `main` at `86cd436` with the public research, proactive acquisition, pre-pilot and Telegram UX working-tree changes.
 
-Current assignment **Stage 2.4 — COMPLETE**
+Current assignment **Telegram UX and live activity — engineering PASS**
 
-Next eligible action **Resolve the subscription and activation gates before any expert pilot.**
+Next eligible action **Run synthetic Telegram UX acceptance on the intended clients. Before an expert pilot, confirm the intended provider entitlement and complete contributor consent and owner activation.**
 
 ## Ledger
 
@@ -19,12 +19,147 @@ Next eligible action **Resolve the subscription and activation gates before any 
 | Stage 2.4 bounded public URL retrieval and research | PASS | One synthetic Luna compatibility probe confirmed hosted search and URL open. Private sessions use the approved public URL catalog with host-controlled HTTPS retrieval and durable evidence. The real host request retrieved IANA's Example Domains page. |
 | Stage 2.4 photo interpretation | PASS | In the same synthetic Luna call, the pinned SDK sent one harmless image and the model identified the random six-digit code from the pixels. The worker attaches only normalized current-turn photo projections. |
 | Owner Manual Acceptance | PASS | The owner confirmed the synthetic Telegram walkthrough worked, including the correct route after restart. Evidence below. [Acceptance runbook](README.md#owner-synthetic-acceptance). |
-| Expert pilot and publication | UNVERIFIED | Verify that the intended subscription permits this unattended workflow, then obtain separate owner activation and applicable v2 consent. Publication requires separate authorization. |
+| Native autonomous research in an isolated synthetic scope | PASS | Pinned SDK/CLI 0.177.4, official ChatGPT login, Luna Medium. Independently found IANA starting from a new RFC URL. A fresh BIPM/NIST comparison on the final retention path committed two matched sources in one turn. |
+| Native autonomous research in an expert scope | PASS, deterministic | The normal path enables the existing native SDK tool only for an activated expert grant with exact delivered `/consent_web_v1` terms accepted. No expert catalog is required. Offline tests used fabricated material and a fake SDK stream. |
+| Proactive knowledge acquisition | PASS, limited synthetic sample | The final Orebi dialogue elicited decision criteria, saved the answer, reused it in a second topic and closed the conversation without a follow-up. See observations below. |
+| Attribution correction | PASS, one synthetic turn | Original Dadi relationship error was in canonical Markdown only. A fresh Iori turn kept firsthand, reported and recommended material separate in both Telegram text and Git. |
+| Final Telegram acceptance | UNVERIFIED | [Owner scenario](README.md#final-pre-pilot-telegram-acceptance) is ready. |
+| Expert pilot and publication | UNVERIFIED | Verify the intended account's entitlement for this unattended workflow, then obtain separate owner activation and the applicable contributor consents. Publication requires separate authorization. |
 
-## Latest handoff
+## Telegram UX evidence
+
+- The normal enrollment path starts with Telegram's invite and Start
+  button. In Russian, each card shows the full versioned terms and its own
+  choices. The private-chat menu opens settings and help. Optional web
+  permission can be declined, enabled later or withdrawn without requiring
+  a new owner activation for ordinary acquisition. Required consent and
+  owner activation still gate expert processing. The legacy command evidence
+  and compatibility paths remain readable. A topic-status button checks the
+  current queue or delivery state without starting a model or a retry.
+- Callback processing happens in the host. SQLite retains bot/enrollment and
+  delivered message bindings, terms, the choice and its update ID. Successful
+  decisions are committed before callback acknowledgment. Repeated, wrong-route
+  or superseded actions cannot overwrite a saved decision. Completed keyboards
+  are cleared when the next screen is delivered. Checkpoint restore preserves
+  decisions and invalidates previously delivered buttons.
+- One quiet temporary Telegram message per busy topic reflects the oldest
+  eligible turn. Actual media and SDK events may refine the status. Labels
+  are throttled and scoped to that turn, with typing as the delivery fallback.
+  The journal lets startup and shutdown clean up confirmed message IDs. A
+  failed Telegram deletion can be retried at startup. A send accepted by
+  Telegram whose response was lost can leave an untracked temporary message.
+  Final answers still go through Git/SQLite finalization and the existing
+  outbox. No model reasoning or partial answer is sent as progress.
+- The official Bot API documents private topic draft routing and a 30-second
+  native preview. The preview has no documented explicit immediate dismissal
+  for this text-status flow. The implementation uses an editable message
+  so it can delete the status explicitly. No live Telegram client was exercised.
+  See [Telegram UX acceptance](README.md#telegram-ux-acceptance). No real
+  expert was activated and no real expert material was processed.
+- `pnpm check` passed 73 tests, with targeted coverage of callback binding,
+  durable acknowledgment, optional web withdrawal, expert evidence restored
+  with button acceptance, progress routing, throttling and recoverable
+  cleanup. `git diff --check` passed and the implementation plan was untouched.
+
+## Final pre-pilot evidence
+
+- The separate, optional `/consent_web_v1` updates disclosure for the
+  native search feature. It states that Codex draws on conversation and
+  stored notes, that search services and sites may receive outbound requests,
+  and that Hinki cannot check all queries before dispatch. The instruction
+  to minimize public queries and exclude confidential details is behavioral.
+  The v2 source/rights and cloud terms, prompt records and prior activations
+  remain intact. An existing contributor can accept after `/start` in
+  Telegram. Existing native threads continue to work. The dispatch gate
+  checks the active grant, owner processing authorization and current web
+  consent. Access revocation cuts off further processing.
+- Expert results use the existing SQLite, source projection and Git path.
+  Evidence includes receipt time, attribution, a snippet or explicit
+  metadata label, and the web consent version. A line count or title gives
+  source identity only. The agent instructions distinguish page passages
+  actually read from snippets, metadata and interpretation. The fallback
+  catalog still retains text actually downloaded by Hinki. The filesystem,
+  credentials and shell network profile were unchanged.
+- Re-read both captured Dadi replies and the committed Markdown. The
+  unsupported family relationship was present only in the Markdown sentence
+  about the May trip. The word “families” in the Telegram reply described
+  intended travelers for the advice. The new instructions apply to written
+  records and replies and leave identity, group composition, relationships
+  and authorship open when unsupported.
+- One fresh synthetic Iori turn ran under the pinned Luna Medium SDK with
+  official isolated test login. The saved note and delivered reply
+  attributed the dry-week walk to firsthand experience, wet clay to a
+  colleague's report, and the lower path to the contributor's recommendation.
+  Neither output invented a participant relationship or group composition,
+  and the reply contained no unnecessary question. No broader evaluation
+  was repeated.
+- `pnpm check` passed 71 tests. The targeted offline expert test exercised
+  a v2-only active grant, the delivered opt-in, continued native thread
+  use, metadata-only evidence with the consent version, revocation before
+  finalization and checkpoint restore. The SDK test checked that absent or
+  denied host authorization prevents live dispatch. `git diff --check`
+  passed and the implementation plan was untouched.
+- Verified the current public provider documents on 2026-12-15. ChatGPT
+  sign-in and non-interactive Codex are documented. The programmatic
+  authentication guidance and consumer restriction on automated extraction
+  leave entitlement for this particular subscription-backed unattended
+  Telegram workflow unconfirmed. See the [provider release gate](README.md#provider-release-gate).
+  No real expert was activated and no real material was processed.
+
+## Prior autonomous research and initiative evidence
+
+- The prior assignment enabled hosted research through
+  `HINKI_TOPIC_SYNTHETIC_WEB=1` for a synthetic writer. The same native turn performs search, opens
+  sources and prepares knowledge. SQLite and the read-only projections retain
+  cited or linked hosted result metadata and bounded snippets. Markdown source
+  references are checked against IDs derived from actual SDK results. The host
+  records receipt time and does not claim a live refresh or full page archive.
+  The RFC 2606 and IANA run exposed that limitation: the open record for the RFC
+  could report only a line count through the SDK even though Luna received page
+  text. The saved comparison is separately attributable to the model. The
+  pinned offline sandbox canary with `web_search="live"` had 4 allowed and
+  12 denied operations, including denied unrelated reads, protected writes
+  and loopback. The final BIPM/NIST check used one successful model turn and
+  retained both cited publishers and their returned metadata or excerpt. The
+  model runs used fresh synthetic workspaces and an existing isolated
+  synthetic login. No Telegram polling or expert processing ran.
+- Before changing instructions, the Lurzhi trail test elicited a question
+  about the rationale for choosing the forest after rain in the model draft.
+  The three attempts yielded two replies rejected by the local path guard
+  and one invalid knowledge edit. No draft was delivered or committed, so
+  the hidden wet-slab cue and footwear exception were withheld. In a fresh
+  Mziuri check with an initial instruction revision, Luna committed partial
+  advice and noted the unknown threshold without asking a question. It
+  reused the known general advice in another topic but could not interpret
+  the yellow-mark shade cue. It also framed the advice in the first person
+  on the cross-topic reply. The explicit stop request closed cleanly.
+- The resulting guidance puts the choice-changing question in the same reply
+  after checking existing knowledge, treats partial route-variant advice as
+  expertise, and calls for plain Telegram replies and public fact research
+  where authorized. In the fresh Orebi dialogue, Luna asked what made village
+  lodging preferable for families. The synthetic contributor then revealed
+  October darkness after 18:00, unlit gravel, small children's pace, an
+  illuminated village loop and the summer/school-age alternative. Luna
+  saved those conditions with both original IDs in one expertise record,
+  separated firsthand advice from independent verification and applied
+  the existing advice in another topic without a question. It stopped on
+  request. The four turns completed on their first attempt. This is focused
+  behavioral evidence. The observed earlier misses and reply retries remain
+  relevant to the owner acceptance.
+- In the fresh Dadi ferry dialogue, Luna kept the conflicting weekday
+  observations separately, asked what differed and which cue mattered, then
+  recorded the car versus pedestrian distinction, the observed water mark
+  and the unknown schedule. It treated that event as a single observation
+  and preserved both source references. It did infer that the May group was
+  the author's family. The contributor had said only that their group went
+  on foot. This is a residual attribution error in the sample.
+- `pnpm check` passed all 70 tests, including native event gating, the
+  expert SDK guard, retained source identity, prepared recovery and backup /
+  restore. `git diff --check` passed. The implementation plan was untouched.
+## Stage 2.4 handoff (historical)
 
 - Voice, documents, originals and recovery retain the existing design. JPEG normalization removes metadata, caps decoded size and exposes a scoped read-only derivative. Media subprocesses deny unrelated file contents, network access, out-of-scratch writes and unrelated executables. The real macOS regression allowed scratch data and the specific Whisper model, denied reads of unrelated, sibling and symlinked canaries, blocked loopback, and checked decoder/tool compatibility and the Codex JPEG read/write boundary. It used a second of artificial silence to exercise the changed Whisper profile without re-evaluating transcription. Use native Apple Silicon builds. The Rosetta Pandoc bundle could not start with the narrowed profile. Native Pandoc 3.9 passed.
-- Hosted Luna search was tested with only the public IANA query, its URL and the synthetic image. Actual SDK web events exposed action and results fields as well as the query and call ID. These arrive after dispatch. Native search therefore stays disabled in contributor threads. The host admits exact operator-registered public URLs, pins an approved IPv4 address, rejects unsafe destinations and redirects, and saves attributed evidence in the scoped SQLite/checkpoint path. Input from the conversation cannot become a network query or arbitrary URL. This release supports research within the approved catalog. Unregistered URLs and IPv6-only pages are unavailable. Catalog configuration is deliberately excluded from restored outbound authority. See [public link setup](README.md#public-link-retrieval-and-research).
+- During Stage 2.4, hosted Luna search was tested with only the public IANA query, its URL and the synthetic image. Actual SDK web events exposed action and results fields as well as the query and call ID. These arrive after dispatch. Native search therefore stays disabled in contributor threads. The host admits exact operator-registered public URLs, pins an approved IPv4 address, rejects unsafe destinations and redirects, and saves attributed evidence in the scoped SQLite/checkpoint path. Input from the conversation cannot become a network query or arbitrary URL. Stage 2.4 supported research within the approved catalog. Unregistered URLs and IPv6-only pages are unavailable. Catalog configuration is deliberately excluded from restored outbound authority. See [public link setup](README.md#public-link-retrieval-and-research).
 - `pnpm check` passed 68 tests, including the scoped SDK image payload, public DNS, redirect and revocation checks, and durable lookup through a restart, citation commit and disposable checkpoint restore. `git diff --check` passed. The engineering follow-up did not repeat the semantic benchmark. The subsequent live Telegram run was limited to synthetic owner acceptance.
 - Legacy data remains in the Stage 2.2 archive at `data/legacy-archive-stage22/`. Prior v1 consent and activation evidence is preserved.
 

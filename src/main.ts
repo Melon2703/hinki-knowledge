@@ -11,6 +11,7 @@ import { openTopicState } from "./topic-state.ts";
 import { topicPromptVersion, withTopicWorker } from "./topic-worker.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "./topic-checkpoint.ts";
 import { configuredTelegram, hasBotReservation, reserveBot, serveTopics, verifyCodex, verifyTelegram, withServiceLease } from "./topic-service.ts";
+import { clearTopicProgress } from "./topic-progress.ts";
 
 process.umask(0o077);
 const shutdown = new AbortController();
@@ -41,6 +42,12 @@ function inspect(path: string) {
         SELECT turnId, outcome, evidenceId FROM topic_research ORDER BY rowid DESC LIMIT 100
       `).all());
     }
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_hosted_sources'").get()) {
+      console.table(db.prepare(`
+        SELECT turnId, attempt, count(*) AS hostedSources FROM topic_hosted_sources
+        GROUP BY turnId, attempt ORDER BY max(rowid) DESC LIMIT 100
+      `).all());
+    }
     console.log(JSON.stringify(db.prepare(`
       SELECT turnId, attempt, batchSize, queueMs, elapsedMs, outcome, usageSnapshot, usageDelta
       FROM topic_attempt_metrics ORDER BY rowid DESC LIMIT 100
@@ -65,6 +72,8 @@ async function main() {
   const path = join(workspace.host, topicDatabaseName);
   const restored = join(workspace.host, "restored-offline");
   const real = scope !== "synthetic";
+  const syntheticWeb = process.env.HINKI_TOPIC_SYNTHETIC_WEB === "1";
+  if (syntheticWeb && real) throw new Error("Configure the hosted web option only in a synthetic scope.");
   const expertProcessing = real && process.env.HINKI_TOPIC_REAL_PROCESSING === "1";
   const legacyCutover = real && process.env.HINKI_TOPIC_LEGACY_CUTOVER === "1";
   if (action === "backup") {
@@ -103,7 +112,7 @@ async function main() {
     try {
       if (action === "invite:list") {
         console.table(state.enrollment.list().map(({ id, status, authorId, expiresAt, consents }) =>
-          ({ id, status, authorId, expiresAt, consents })));
+          ({ id, status, authorId, expiresAt, consents, webConsent: Boolean(state.enrollment.webConsentCommand(String(id))) })));
       } else if (!argument || !(action === "access:revoke"
         ? state.enrollment.revokeAccess(argument) : state.enrollment.revoke(argument))) {
         throw new Error("No eligible invite or enrollment found.");
@@ -149,6 +158,7 @@ async function main() {
     const state = openState();
     try {
       state.verifyIntegrity();
+      if (action === "serve" && telegram) await clearTopicProgress(telegram, state);
       if (action === "invite:create") {
         if (!identity || !enrollmentEnabled) throw new Error("Enable onboarding for this scope before creating an invite.");
         if (real && (state.enrollment.activation() || state.enrollment.list().some((invite) =>
@@ -180,13 +190,14 @@ async function main() {
       const cli = action === "serve" ? verifyCodex(workspace, process.env.HINKI_CODEX_CLI) : undefined;
       if (action === "serve" && !state.access(grant.authorId, grant.authorId)) throw new Error("The processing grant is inactive.");
       const catalog = join(workspace.host, "public-pages.json");
-      const publicPages = action === "serve" && existsSync(catalog) ? loadPublicPages(catalog) : undefined;
+      const hostedAtStartup = syntheticWeb || (real && state.enrollment.webConsentCommand(grant.grantId));
+      const publicPages = !hostedAtStartup && action === "serve" && existsSync(catalog) ? loadPublicPages(catalog) : undefined;
       await withTopicWorker({
         workspace, state, runtime: createCodexRuntime(workspace, settings, undefined, cli),
         authorId: grant.authorId, grantId: grant.grantId,
-        runtimeKey: `codex-sdk-0.177.4-${settings.model}-${settings.modelReasoningEffort}-${topicPromptVersion}-${context}-${grant.from}`,
+        runtimeKey: `codex-sdk-0.177.4-${settings.model}-${settings.modelReasoningEffort}-${topicPromptVersion}-${context}-${grant.from}${syntheticWeb ? "-synthetic-web" : ""}`,
         inlineContext: context === "inline", statusTransport: telegram, delayNoticeMs,
-        publicPages, retrievePublicPage: publicPages && createPublicRetriever(publicPages),
+        syntheticWeb, publicPages, retrievePublicPage: publicPages && createPublicRetriever(publicPages),
         prepareMedia: telegram && createMediaPreparer(workspace, telegram.downloadAttachment, {
           ffmpeg: process.env.HINKI_FFMPEG, whisper: process.env.HINKI_WHISPER_CLI, model: process.env.HINKI_WHISPER_MODEL,
           pdfInfo: process.env.HINKI_PDFINFO, pdfToText: process.env.HINKI_PDFTOTEXT, pandoc: process.env.HINKI_PANDOC,

@@ -99,6 +99,39 @@ test("opt-in diagnostics report completed tool item categories only", async () =
   assert.deepEqual(seen, ["command_execution"]);
 });
 
+test("hosted web search requires explicit dispatch authorization and preserves provider fields", async () => {
+  const item = { type: "web_search", id: "hosted", query: "public fixture",
+    action: { type: "search" }, results: [] } as const;
+  const { run, calls } = harness(emitting(started, { type: "item.completed", item }, reply, completed));
+  const seen: unknown[] = [];
+  const onHostedWebItem = (value: unknown) => seen.push(value);
+  const client = {
+    startThread(options: ThreadOptions) {
+      calls.push({ options });
+      return { async runStreamed() {
+        return { events: emitting(started, { type: "item.started", item }, { type: "item.completed", item }, reply, completed)() };
+      } };
+    },
+    resumeThread() { return assert.fail("Unexpected resume."); },
+  };
+  await run();
+  await createCodexRuntime({ ...workspace, scope: "synthetic" }, undefined, client)
+    .run("synthetic turn", { onHostedWebItem, authorizeHostedWeb: () => true });
+  assert.deepEqual(seen, [item]);
+  assert.deepEqual(calls.map(({ options }) => options.webSearchMode), ["disabled", "live"]);
+  assert.equal(calls[1].options.approvalPolicy, "never");
+  const expert = createCodexRuntime({ ...workspace, scope: "expert:fixture" }, undefined, client);
+  await assert.rejects(expert.run("expert turn", { onHostedWebItem }), /not authorized/);
+  await assert.rejects(expert.run("expert turn", { onHostedWebItem, authorizeHostedWeb: () => false }), /not authorized/);
+  assert.equal(calls.length, 2);
+  const activity: boolean[] = [];
+  await expert.run("expert turn", { onHostedWebItem, authorizeHostedWeb: () => true,
+    onWebActivity: (running) => activity.push(running) });
+  assert.equal(calls[2].options.webSearchMode, "live");
+  assert.deepEqual(seen, [item, item]);
+  assert.deepEqual(activity, [true, false]);
+});
+
 test("forwards active cancellation and refuses an aborted turn even if a terminal event arrives", async () => {
   const controller = new AbortController();
   const { run, calls } = harness(async function* (signal) {

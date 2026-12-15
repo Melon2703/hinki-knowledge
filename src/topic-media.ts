@@ -295,7 +295,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
   }
 
   return async (media: MediaRecord, authorized: () => boolean, update: UpdateMedia, signal: AbortSignal,
-    findCached?: FindCachedMedia) => {
+    findCached?: FindCachedMedia, activity?: (phase: "voice" | "document") => void) => {
     if (media.status !== "pending") return media;
     const started = Date.now();
     const file = JSON.parse(media.descriptor) as TelegramAttachment;
@@ -381,6 +381,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
           if (lstatSync(wav).size > maxAudioSeconds * 32_000 + 128) throw new MediaProblem("duration");
           if (!requireAccess()) return current;
           const transcript = join(scratch, "transcript");
+          activity?.("voice");
           await command(tools.whisper, ["-m", tools.model, "-f", wav, "-l", "auto", "-ojf", "-of", transcript],
             scratch, signal, 120_000, tools.model);
           let result;
@@ -399,6 +400,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
           if (bytes.length > maxTextBytes) throw new MediaProblem("size");
           extractor = "Node UTF-8 decoder (" + process.version + ")";
           if (useCache(extractor)) return current;
+          activity?.("document");
           content = { sections: sections(text(bytes)) };
         } else if (format.document === "pdf") {
           if (!bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new MediaProblem("unreadable");
@@ -410,6 +412,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
           const version = await command(tools.pdfToText, ["-v"], scratch, signal);
           extractor = version.stderr.split("\n")[0] || "Poppler pdftotext";
           if (useCache(extractor)) return current;
+          activity?.("document");
           const output = await command(tools.pdfToText, ["-layout", "-enc", "UTF-8", input, "-"], scratch, signal);
           const pages = output.stdout.split("\f");
           if (pages.pop() !== "" || pages.length !== count || pages.every((page) => !page.trim())) throw new MediaProblem("unreadable");
@@ -422,6 +425,7 @@ export function createMediaPreparer(workspace: RuntimeWorkspace, download: Downl
           const version = await command(tools.pandoc, ["--version"], scratch, signal);
           extractor = version.stdout.split("\n")[0];
           if (useCache(extractor)) return current;
+          activity?.("document");
           const output = await command(tools.pandoc, ["--sandbox", "--from=docx", "--to=markdown", "--wrap=none", input], scratch, signal);
           content = { sections: sections(text(Buffer.from(output.stdout))),
             limitation: "Extracted document structure. Embedded images and unclear layout require a readable copy or clarification." };

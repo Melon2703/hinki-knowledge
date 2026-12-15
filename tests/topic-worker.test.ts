@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,12 +10,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CodexTurnError } from "../src/codex-runtime.ts";
 import { knowledgeGit } from "../src/knowledge-git.ts";
 import { validateKnowledge } from "../src/knowledge-workspace.ts";
-import { initializeRuntimeWorkspace } from "../src/runtime-workspace.ts";
+import { initializeRuntimeWorkspace, readProjectedSourceRecord, sourcePath } from "../src/runtime-workspace.ts";
 import { TelegramError, privateTopicUpdate } from "../src/telegram.ts";
 import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { createMediaPreparer } from "../src/topic-media.ts";
 import { withTopicWorker } from "../src/topic-worker.ts";
+import { hostedSnapshots, nativeEvidenceSeed, publicEvidence } from "../src/topic-research.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "../src/topic-checkpoint.ts";
 
 type WorkerOptions = Parameters<typeof withTopicWorker>[0];
@@ -853,4 +854,166 @@ test("public research is scoped, resumable, and restored with its committed cita
   await backupTopics(f.workspace, checkpoint);
   const restored = await restoreTopics(join(f.directory, "restored-public"), "synthetic", checkpoint);
   assert.equal(knowledgeGit(restored).head(), f.git.head());
+});
+
+test("hosted evidence supports a new URL in one turn and survives prepared recovery and checkpoint restore", async (t) => {
+  const f = fixture(t);
+  const turnId = f.enqueue(991, 11, "Проверь публичный источник.");
+  const url = "https://www.rfc-editor.org/rfc/rfc2606.html";
+  const item = {
+    action: { type: "openPage", url }, results: [
+      { type: "text_result", url, title: "RFC 2606", snippet: "Reserved Top Level DNS Names" },
+      { type: "text_result", url: "https://username:secret@www.rfc-editor.org/", title: "Private", snippet: "Reject" },
+      { type: "text_result", url: "http://127.0.0.1/", title: "Loopback", snippet: "Reject" },
+      { type: "text_result", url: "https://www.rfc-editor.org/rfc/manual", title: "Empty", snippet: "" },
+    ],
+  };
+  const seed = nativeEvidenceSeed(turnId, 1);
+  const snapshots = hostedSnapshots(item, seed, new Date(clock).toISOString());
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[1].native?.content, "metadata");
+  const { id } = publicEvidence(JSON.stringify(snapshots[0]));
+  const controls = { syntheticWeb: true };
+  await assert.rejects(f.work({ async run(input, request) {
+    assert.match(input, new RegExp(seed));
+    assert.equal(f.context().publicPages, undefined);
+    request?.onHostedWebItem?.(item);
+    f.document("places/quiet-garden.md", place, `External fixture [source: ${id}]`);
+    return { threadId: "hosted-thread", reply: `Проверила источник. ${url}`, usage };
+  } }, (worker) => worker.runNext(signal), {
+    ...controls, checkpoint(phase) { if (phase === "prepared") throw new Error("checkpoint"); },
+  }), /checkpoint/);
+  assert.equal(f.git.head(), f.initial);
+  f.reopen();
+  const projection = sourcePath(f.workspace, id);
+  const missing = join(f.directory, "held-projection");
+  renameSync(projection, missing);
+  await assert.rejects(f.work(unavailable, async () => assert.fail("Missing evidence must block recovery."), controls),
+    /Hosted source projection is missing/);
+  assert.equal(f.git.head(), f.initial);
+  renameSync(missing, projection);
+  await f.work(unavailable, async (worker) => {
+    assert.equal(await worker.deliverNext({ async replyToTopic() { return 100; } }, signal), true);
+  }, controls);
+  const checkpoint = join(f.directory, "hosted-checkpoint");
+  await backupTopics(f.workspace, checkpoint);
+  const restored = await restoreTopics(join(f.directory, "restored-hosted"), "synthetic", checkpoint);
+  assert.equal(knowledgeGit(restored).head(), f.git.head());
+  const source = readProjectedSourceRecord(restored, id);
+  assert.equal(source.external?.url, url);
+  assert.equal(source.external?.native?.kind, "open");
+  assert.equal(source.external?.native?.content, "snippet");
+  assert.equal(source.text, snapshots[0].text);
+});
+
+test("a v2 expert gains native search only after delivered web consent and loses it on revocation", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "hinki-web-consent-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const scope = "expert:fixture";
+  const workspace = initializeRuntimeWorkspace(join(directory, "runtime"), scope);
+  let now = Date.now() - 120_000;
+  const state = openTopicState(join(workspace.host, topicDatabaseName), {
+    botId: 7, grantFor: () => undefined, expertProcessing: true,
+    now: () => now, batching: { quietMs: 0, capMs: 0 },
+  });
+  t.after(() => state.close());
+  const invite = state.enrollment.create("disposable_hinki_bot");
+  const token = new URL(invite.link).searchParams.get("start");
+  const date = Math.floor(now / 1000) + 1;
+  function update(id: number, text: string) {
+    return { update_id: id, message: { message_id: id, text, date, message_thread_id: 1, is_topic_message: true,
+      chat: { type: "private", id: 42 }, from: { id: 42, is_bot: false } } };
+  }
+  function command(messageId: number, text: string) {
+    return state.enrollment.command({ authorId: 42, chatId: 42, updateId: messageId, messageId, date }, text);
+  }
+  const sources = command(1, "/start " + token)?.prompt;
+  assert.ok(sources);
+  state.enrollment.notePrompt(42, 42, 1, sources, 2);
+  const cloud = command(3, "/consent_sources_v2")?.prompt;
+  assert.ok(cloud);
+  state.enrollment.notePrompt(42, 42, 1, cloud, 4);
+  const offer = command(5, "/consent_cloud_v2");
+  assert.match(offer?.text ?? "", /не может проверить каждый/);
+  command(6, "/consent_web_v1");
+  assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
+  assert.equal(state.enrollment.activate(invite.id), true);
+  function enqueue(id: number, text: string) {
+    const event = privateTopicUpdate(update(id, text));
+    assert.equal(event?.kind, "message");
+    const turnId = state.accept(event!);
+    assert.ok(turnId);
+    return turnId;
+  }
+  const runWorker = (run: Runtime["run"]) => withTopicWorker({
+    workspace, state, authorId: 42, grantId: invite.id, runtimeKey: "expert-fixture", runtime: { run },
+  }, async (worker) => {
+    assert.equal(await worker.runNext(signal), true);
+    return worker.deliverNext({ async replyToTopic() { return 900; } }, signal);
+  });
+  enqueue(10, "Синтетический запрос до согласия.");
+  assert.equal(await runWorker(async (_input, request) => {
+    assert.equal(request?.onHostedWebItem, undefined);
+    return { threadId: "expert-thread", reply: "Готово.", usage };
+  }), true);
+  now += 60_000;
+  const stop = new AbortController();
+  let updates = 0;
+  let sentId = 11;
+  let action: string | undefined;
+  await pollTopicIntake({
+    async getUpdates() {
+      updates += 1;
+      if (updates === 1) return [update(11, "/start")];
+      if (updates <= 3) return [{ update_id: sentId + 1, callback_query: {
+        id: String(sentId + 1), from: { id: 42, is_bot: false }, data: action,
+        message: { message_id: sentId++, date, message_thread_id: 1,
+          chat: { type: "private", id: 42 }, from: { id: 7, is_bot: true } },
+      } }];
+      stop.abort();
+      return [];
+    },
+    async replyToTopic(_route, text, _signal, options) {
+      const target = text.includes("не может проверить каждый") ? ":yes" : ":web";
+      action = options?.keyboard?.inline_keyboard.flat().find((button) => button.callback_data.endsWith(target))?.callback_data;
+      return ++sentId;
+    },
+    async answerCallback() {},
+    async removeButtons() {},
+  }, state, stop.signal);
+  const consent = state.enrollment.webConsentCommand(invite.id);
+  assert.equal(consent, "/consent_web_v1");
+  assert.equal(state.enrollment.list()[0].consents, 3);
+  assert.equal(state.pendingTurns().length, 0);
+
+  const turnId = enqueue(20, "Проверь публичную страницу.");
+  const url = "https://www.rfc-editor.org/rfc/rfc2606.html";
+  const item = { action: { type: "openPage", url }, results: [
+    { type: "text_result", url, title: "RFC 2606", snippet: "Total lines: 239" },
+  ] };
+  const [snapshot] = hostedSnapshots(item, nativeEvidenceSeed(turnId, 1), new Date().toISOString(), consent);
+  const { id } = publicEvidence(JSON.stringify(snapshot));
+  assert.equal(await runWorker(async (_input, request) => {
+    assert.equal(request?.threadId, "expert-thread");
+    assert.equal(request?.authorizeHostedWeb?.(), true);
+    request?.onHostedWebItem?.(item);
+    writeFileSync(join(workspace.knowledge, "places", "fixture.md"),
+      `---\n${JSON.stringify(place)}\n---\nО странице доступны метаданные. [source: ${id}]\n`);
+    return { threadId: "expert-thread", reply: `Доступны только метаданные. ${url}`, usage };
+  }), true);
+
+  enqueue(21, "Синтетический запрос до отзыва.");
+  assert.equal(await runWorker(async (_input, request) => {
+    assert.equal(request?.authorizeHostedWeb?.(), true);
+    assert.equal(state.enrollment.revokeAccess(invite.id), true);
+    assert.equal(request?.authorizeHostedWeb?.(), false);
+    request?.onHostedWebItem?.(item);
+    return { threadId: "expert-thread", reply: "Ответ после отзыва.", usage };
+  }), false);
+  const checkpoint = join(directory, "checkpoint");
+  await backupTopics(workspace, checkpoint);
+  const restored = await restoreTopics(join(directory, "restored"), scope, checkpoint);
+  const source = readProjectedSourceRecord(restored, id);
+  assert.equal(source.external?.native?.content, "metadata");
+  assert.equal(source.external?.native?.consent, consent);
 });

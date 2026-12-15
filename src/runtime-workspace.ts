@@ -25,6 +25,11 @@ const sourceSchema = z.strictObject({
   external: z.strictObject({
     url: z.string(), finalUrl: z.string(), publisher: z.string(), title: z.string(), retrievedAt: z.iso.datetime(),
     bodySha256: z.string().regex(/^[a-f0-9]{64}$/), excerpt: z.boolean(),
+    native: z.strictObject({
+      seed: z.string().regex(/^[a-f0-9]{24}$/), kind: z.enum(["search", "open", "mixed"]),
+      content: z.enum(["snippet", "metadata"]).optional(),
+      consent: z.string().regex(/^\/consent_web_v\d+$/).optional(),
+    }).optional(),
   }).optional(),
   links: z.array(z.strictObject({
     type: z.enum(["url", "text_link"]), offset: z.number().int().nonnegative(),
@@ -177,7 +182,7 @@ export function openRuntimeWorkspace(path: string, scope: RuntimeScope, allowDam
   return workspace;
 }
 
-function sourcePath(workspace: RuntimeWorkspace, id: string) {
+export function sourcePath(workspace: RuntimeWorkspace, id: string) {
   return join(workspace.sources, createHash("sha256").update(sourceId.parse(id)).digest("hex") + ".json");
 }
 
@@ -217,11 +222,13 @@ export function projectSource(workspace: RuntimeWorkspace, source: ScopedSource)
   return relative(workspace.cwd, path);
 }
 
-export function protectedWorkspaceDigest(workspace: RuntimeWorkspace, includeGit = true) {
+export function protectedWorkspaceDigest(workspace: RuntimeWorkspace, includeGit = true,
+  hostAddedSources: ReadonlySet<string> = new Set()) {
   openRuntimeWorkspace(workspace.root, workspace.scope, true);
   const hash = createHash("sha256");
   let count = 0;
   function include(path: string) {
+    if (hostAddedSources.has(path)) return;
     if (++count > 100_000) throw Error("Too many protected runtime entries");
     const stat = lstatSync(path);
     hash.update(JSON.stringify([relative(workspace.root, path), stat.mode]) + "\n");

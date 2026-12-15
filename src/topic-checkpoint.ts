@@ -9,7 +9,7 @@ import { canonicalRoot, decodeUtf8, initializeRuntimeWorkspace, readProjectedSou
 import type { RuntimeScope, RuntimeWorkspace } from "./runtime-workspace.ts";
 import { mediaProjection, mediaStorePath, photoProjection, verifyMediaRecord } from "./topic-media.ts";
 import type { MediaRecord } from "./topic-media.ts";
-import { publicEvidence } from "./topic-research.ts";
+import { nativeEvidenceSeed, publicEvidence } from "./topic-research.ts";
 import { withWriterLock } from "./topic-worker.ts";
 
 export const topicDatabaseName = "stage13-topics.sqlite";
@@ -56,6 +56,41 @@ function verifyCheckpointState(workspace: RuntimeWorkspace, db: DatabaseSync) {
       if (record.outcome !== "available" || snapshot?.url !== record.url || snapshot?.publisher !== record.publisher) {
         throw new Error("Checkpoint public source differs from its request.");
       }
+    }
+  }
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_hosted_sources'").get()) {
+    const linked = new Set<string>();
+    const consentAtTurn = db.prepare(`
+      SELECT 1 FROM topic_turns t JOIN topics p ON p.id = t.topicId
+      JOIN topic_invites i ON i.id = p.grantId AND i.botId = p.botId
+        AND i.authorId = p.authorId AND i.chatId = p.chatId
+      JOIN topic_activation a ON a.inviteId = i.id
+      JOIN topic_consents c ON c.inviteId = i.id
+      JOIN topic_consent_prompts q ON q.inviteId = c.inviteId AND q.command = c.command
+        AND q.terms = c.terms AND q.messageId = c.promptMessageId
+      WHERE t.id = ? AND c.command = ? AND max(c.acceptedAt, a.approvedAt) <= ?
+    `);
+    const buttonConsentAtTurn = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_enrollment_cards'").get()
+      ? db.prepare(`SELECT 1 FROM topic_turns t JOIN topics p ON p.id = t.topicId
+        JOIN topic_invites i ON i.id = p.grantId AND i.botId = p.botId AND i.authorId = p.authorId AND i.chatId = p.chatId
+        JOIN topic_activation a ON a.inviteId = i.id
+        JOIN topic_enrollment_cards c ON c.inviteId = i.id
+        WHERE t.id = ? AND c.screen = ? AND c.decision = 'accept' AND c.terms IS NOT NULL
+          AND max(c.decidedAt, a.approvedAt) <= ?`) : undefined;
+    for (const row of db.prepare("SELECT turnId, attempt, evidenceId FROM topic_hosted_sources").iterate()) {
+      const id = String(row.evidenceId);
+      const snapshot = publicSources.get(id);
+      const native = snapshot?.native;
+      if (!snapshot || native?.seed !== nativeEvidenceSeed(String(row.turnId), Number(row.attempt))
+        || (workspace.scope === "synthetic" ? native.consent !== undefined
+          : !native.consent || !(consentAtTurn.get(row.turnId, native.consent, Date.parse(snapshot.retrievedAt))
+            || buttonConsentAtTurn?.get(row.turnId, native.consent, Date.parse(snapshot.retrievedAt))))) {
+        throw new Error("Checkpoint hosted evidence differs from its turn.");
+      }
+      linked.add(id);
+    }
+    for (const [id, snapshot] of publicSources) {
+      if (snapshot.native && !linked.has(id)) throw new Error("Checkpoint hosted evidence is unbound.");
     }
   }
   for (const file of readdirSync(workspace.sources)) {
@@ -157,6 +192,9 @@ export async function restoreTopics(destination: string, scope: RuntimeScope, ch
     const restored = new DatabaseSync(path);
     try {
       verifyCheckpointState(workspace, restored);
+      if (restored.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'topic_enrollment_cards'").get()) {
+        restored.exec("UPDATE topic_enrollment_cards SET usable = 0");
+      }
       restored.exec(`
         BEGIN IMMEDIATE;
         UPDATE topics SET currentSession = NULL;

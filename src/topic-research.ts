@@ -16,8 +16,14 @@ export type PublicPage = z.infer<typeof catalogSchema>[number];
 
 const snapshotSchema = z.strictObject({
   url: z.string().max(1000), finalUrl: z.string().max(1000), publisher: z.string().max(120),
-  title: z.string().max(300), retrievedAt: z.iso.datetime(), text: z.string().min(1).max(48_000),
+  title: z.string().max(300), retrievedAt: z.iso.datetime(), text: z.string().max(48_000),
   bodySha256: z.string().regex(/^[a-f0-9]{64}$/), excerpt: z.boolean(),
+  native: z.strictObject({
+    seed: z.string().regex(/^[a-f0-9]{24}$/),
+    kind: z.enum(["search", "open", "mixed"]),
+    content: z.enum(["snippet", "metadata"]).optional(),
+    consent: z.string().regex(/^\/consent_web_v\d+$/).optional(),
+  }).optional(),
 });
 export type PublicSnapshot = z.infer<typeof snapshotSchema>;
 export const researchRequest = /^PUBLIC_SOURCE ([a-z][a-z0-9-]{0,39})$/;
@@ -170,7 +176,64 @@ async function abortableLookup<T>(operation: Promise<T>, signal: AbortSignal) {
 
 export function publicEvidence(json: string) {
   const snapshot = snapshotSchema.parse(JSON.parse(json));
+  if (snapshot.native) {
+    if (!nativeUrl(snapshot.url) || snapshot.finalUrl !== snapshot.url || !snapshot.excerpt
+      || sha256(snapshot.text) !== snapshot.bodySha256) throw new Error("Invalid hosted evidence.");
+    return { id: `web-live-${snapshot.native.seed}-${sha256(snapshot.url)}`, snapshot };
+  }
+  if (!snapshot.text) throw new Error("Public snapshot has no text.");
   publicUrl(snapshot.url);
   publicUrl(snapshot.finalUrl);
   return { id: "web-" + createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"), snapshot };
+}
+
+function sha256(text: string) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+export function nativeEvidenceSeed(turnId: string, attempt: number) {
+  return sha256(JSON.stringify([turnId, attempt])).slice(0, 24);
+}
+
+function nativeUrl(value: string) {
+  if (value.length > 1000 || !/^https?:\/\/[^\s<>"']+$/.test(value)) return;
+  const url = URL.parse(value);
+  if (url && !url.username && !url.password && !url.port
+    && /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(url.hostname)
+    && !/\.(?:local|test|invalid|localhost|internal|onion|example|home|lan)$/.test(url.hostname)) return url;
+}
+
+const hostedItem = z.object({
+  action: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("search") }),
+    z.object({ type: z.literal("openPage") }),
+    z.object({ type: z.literal("other") }),
+  ]),
+  results: z.array(z.unknown()).max(100),
+});
+const hostedResult = z.object({
+  type: z.literal("text_result"),
+  url: z.string(), title: z.string(), snippet: z.string(),
+});
+
+// The SDK preserves CLI payload extensions at runtime. Store the returned
+// snippets/metadata, with no claim that they contain the page's full text.
+export function hostedSnapshots(item: unknown, seed: string, retrievedAt: string, consent?: string): PublicSnapshot[] {
+  const parsed = hostedItem.safeParse(item);
+  if (!parsed.success) return [];
+  const { action, results } = parsed.data;
+  return results.flatMap((entry) => {
+    const result = hostedResult.safeParse(entry);
+    if (!result.success) return [];
+    const { url, title, snippet } = result.data;
+    const address = nativeUrl(url);
+    const text = snippet.trim().slice(0, 4_000);
+    if (!address || (!text && !title)) return [];
+    // A line count or an empty result can identify a page but cannot support a claim about its contents.
+    const content = !text || /^Total lines:\s*\d+\.?$/i.test(text) ? "metadata" : "snippet";
+    return [{ url, finalUrl: url, publisher: address.hostname.slice(0, 120), title: title.slice(0, 300),
+      retrievedAt, text, bodySha256: sha256(text), excerpt: true,
+      native: { seed, kind: action.type === "openPage" ? "open" : action.type === "other" ? "mixed" : "search",
+        content, consent } }];
+  });
 }

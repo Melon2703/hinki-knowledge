@@ -57,9 +57,12 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
   };
 
   return {
-    async run(input: string, { threadId, signal, images, onThreadStarted, onToolItemCompleted }: {
+    async run(input: string, { threadId, signal, images, onThreadStarted, onToolItemCompleted, onHostedWebItem, authorizeHostedWeb, onWebActivity }: {
       threadId?: string; signal?: AbortSignal; images?: readonly string[]; onThreadStarted?: (id: string) => void;
       onToolItemCompleted?: (type: CodexToolItem) => void;
+      onHostedWebItem?: (item: unknown) => void;
+      authorizeHostedWeb?: () => boolean;
+      onWebActivity?: (running: boolean) => void;
     } = {}): Promise<CodexTurnResult> {
       signal?.throwIfAborted();
       for (const path of images ?? []) {
@@ -80,13 +83,18 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
       let processExitedCleanly = false;
       let accessPaused = false;
       const accessFailure = /\b(?:401|403|429|unauthorized|forbidden|quota|rate[ -]limit|usage[ -]limit|authentication|login required)\b/i;
+      if (onHostedWebItem && !authorizeHostedWeb?.()) {
+        throw new CodexTurnError("Hosted web search is not authorized.", undefined, true);
+      }
       try {
-        const thread = threadId ? sdk.resumeThread(threadId, options) : sdk.startThread(options);
+        const turnOptions: ThreadOptions = onHostedWebItem ? { ...options, webSearchMode: "live" } : options;
+        const thread = threadId ? sdk.resumeThread(threadId, turnOptions) : sdk.startThread(turnOptions);
         const payload: Input = images?.length ? [
           { type: "text", text: input },
           ...images.map((path) => ({ type: "local_image" as const, path })),
         ] : input;
         const { events } = await thread.runStreamed(payload, { signal });
+        const webCalls = new Set<string>();
         for await (const event of events) {
           switch (event.type) {
             case "thread.started":
@@ -95,7 +103,17 @@ export function createCodexRuntime(workspace: RuntimeWorkspace, settings: CodexS
               observedThread = true;
               onThreadStarted?.(candidate);
               break;
+            case "item.started":
+              if (onHostedWebItem && event.item.type === "web_search") {
+                webCalls.add(event.item.id);
+                onWebActivity?.(true);
+              }
+              break;
             case "item.completed":
+              if (event.item.type === "web_search") {
+                if (webCalls.delete(event.item.id) && !webCalls.size) onWebActivity?.(false);
+                onHostedWebItem?.(event.item);
+              }
               if (event.item.type === "command_execution" || event.item.type === "file_change"
                 || event.item.type === "mcp_tool_call" || event.item.type === "web_search") {
                 onToolItemCompleted?.(event.item.type);

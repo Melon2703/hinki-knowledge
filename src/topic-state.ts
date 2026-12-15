@@ -2,12 +2,13 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createSubmissionsTable, getSubmission, inboxTransaction, saveSubmission } from "./inbox.ts";
-import { initializeEnrollment, topicControl, topicEnrollment } from "./topic-enrollment.ts";
+import { initializeEnrollment, initializeEnrollmentButtons, topicControl, topicEnrollment } from "./topic-enrollment.ts";
 import { isTelegramId, TelegramError, telegramTextDigest } from "./telegram.ts";
 import type { privateTopicUpdate, telegramClient } from "./telegram.ts";
 import type { MediaRecord } from "./topic-media.ts";
-import { publicEvidence } from "./topic-research.ts";
+import { nativeEvidenceSeed, publicEvidence } from "./topic-research.ts";
 import type { PublicPage, PublicSnapshot } from "./topic-research.ts";
+import type { TopicRoute } from "./telegram.ts";
 import { usageDelta } from "./turn-usage.ts";
 
 type TopicUpdate = NonNullable<ReturnType<typeof privateTopicUpdate>>;
@@ -144,12 +145,20 @@ function initializeExecution(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS topic_public_sources (
       id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS topic_hosted_sources (
+      turnId TEXT NOT NULL REFERENCES topic_turns(id), attempt INTEGER NOT NULL,
+      evidenceId TEXT NOT NULL REFERENCES topic_public_sources(id),
+      PRIMARY KEY (turnId, attempt, evidenceId)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS topic_research (
       turnId TEXT PRIMARY KEY REFERENCES topic_turns(id), pageKey TEXT NOT NULL, url TEXT NOT NULL, publisher TEXT NOT NULL,
       outcome TEXT NOT NULL CHECK (outcome IN ('pending','available','unavailable')),
       evidenceId TEXT REFERENCES topic_public_sources(id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS topic_research_cache ON topic_research(url, publisher) WHERE outcome = 'available';
+    CREATE TABLE IF NOT EXISTS topic_progress_messages (
+      topicId INTEGER PRIMARY KEY REFERENCES topics(id), messageId INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS topic_writer (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), binding TEXT NOT NULL, revision TEXT NOT NULL
     ) STRICT;
@@ -203,7 +212,10 @@ export function openTopicState(path: string, options: {
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = EXTRA; PRAGMA foreign_keys = ON");
     initialize(db);
-    inboxTransaction(db, () => initializeExecution(db));
+    inboxTransaction(db, () => {
+      initializeExecution(db);
+      initializeEnrollmentButtons(db);
+    });
   } catch (error) {
     db.close();
     throw error;
@@ -227,6 +239,11 @@ export function openTopicState(path: string, options: {
       FROM topics WHERE id = ? AND botId = ?
     `).get(id, botId) as Topic | undefined;
     if (row && access(row.authorId, row.chatId) === row.grantId) return row;
+  }
+
+  function hostedResearchConsent(topicId: number) {
+    const destination = options.expertProcessing && topic(topicId);
+    return destination ? enrollment.webConsentCommand(destination.grantId) : undefined;
   }
 
   function control(event: AcceptedUpdate) {
@@ -321,6 +338,49 @@ export function openTopicState(path: string, options: {
       SELECT id, topicId, finalRevision, sessionId FROM topic_turns WHERE finalRevision IS NULL ORDER BY rowid
     `).all() as Turn[];
     return turns.filter(({ topicId }) => topic(topicId));
+  }
+
+  function progressHeads() {
+    const rows = db.prepare(`SELECT t.id AS turnId, t.topicId, t.queuedAt FROM topic_turns t
+      JOIN topics p ON p.id = t.topicId LEFT JOIN topic_execution e ON e.turnId = t.id
+      WHERE p.botId = ? AND t.finalRevision IS NULL
+        AND (e.status IS NULL OR e.status IN ('running','prepared','retry'))
+        AND NOT EXISTS (SELECT 1 FROM topic_turns earlier
+          WHERE earlier.topicId = t.topicId AND earlier.finalRevision IS NULL AND earlier.rowid < t.rowid)
+        AND NOT EXISTS (SELECT 1 FROM topic_turn_inputs i JOIN topic_media m USING(sourceId)
+          WHERE i.turnId = t.id AND m.status = 'failed')
+        AND NOT EXISTS (SELECT 1 FROM topic_outbox o WHERE o.topicId = t.topicId AND o.state != 'sent')
+      ORDER BY t.rowid`).all(botId) as { turnId: string; topicId: number; queuedAt: number }[];
+    return rows.flatMap((row) => {
+      const route = topic(row.topicId);
+      return route ? [{ ...row, route, received: now() - row.queuedAt < 1_800 }] : [];
+    });
+  }
+
+  function progressMessages() {
+    return db.prepare(`SELECT p.id AS topicId, p.chatId, p.threadId, m.messageId
+      FROM topic_progress_messages m JOIN topics p ON p.id = m.topicId WHERE p.botId = ?`)
+      .all(botId) as { topicId: number; chatId: number; threadId: number | null; messageId: number }[];
+  }
+
+  function topicProcessingStatus(authorId: number, route: TopicRoute) {
+    const grantId = access(authorId, route.chatId);
+    if (!grantId) return "Доступ пока закрыт. Проверьте согласия или обратитесь к владельцу.";
+    const target = db.prepare(`SELECT id FROM topics WHERE botId = ? AND authorId = ? AND chatId = ?
+      AND grantId = ? AND threadId IS ?`).get(botId, authorId, route.chatId, grantId, route.threadId);
+    if (!target) return "В этой теме пока нет сообщений в обработке.";
+    const delivery = db.prepare("SELECT state FROM topic_outbox WHERE topicId = ? AND state != 'sent' ORDER BY rowid LIMIT 1")
+      .get(target.id);
+    if (delivery?.state === "failed") return "Ответ ожидает проверки доставки владельцем.";
+    if (delivery) return "Ответ ожидает доставки.";
+    const turn = db.prepare(`SELECT t.id, e.status FROM topic_turns t LEFT JOIN topic_execution e ON e.turnId = t.id
+      WHERE t.topicId = ? AND t.finalRevision IS NULL ORDER BY t.rowid LIMIT 1`).get(target.id);
+    if (!turn) return "В этой теме сейчас нечего обрабатывать.";
+    if (turn.status === "failed" || db.prepare(`SELECT 1 FROM topic_turn_inputs i
+      JOIN topic_media m USING (sourceId) WHERE i.turnId = ? AND m.status = 'failed'`).get(turn.id)) {
+      return "Сообщение сохранено, но нужна помощь владельца.";
+    }
+    return "Сообщение сохранено. Обработка идёт или ожидает очереди.";
   }
 
   function turnInputs(turnId: string) {
@@ -576,6 +636,38 @@ export function openTopicState(path: string, options: {
     } | undefined;
   }
 
+  function saveHostedEvidence(turn: ActiveTurn, snapshots: readonly PublicSnapshot[]) {
+    return inboxTransaction(db, () => {
+      const active = activeTurn();
+      if (active?.turnId !== turn.turnId || active.attempt !== turn.attempt
+        || active.status !== "running" || !topic(turn.topicId)) throw new Error("Research turn is unavailable.");
+      const consent = hostedResearchConsent(turn.topicId);
+      if (options.expertProcessing && !consent) throw new Error("Hosted research consent is unavailable.");
+      for (const snapshot of snapshots) {
+        if (snapshot.native?.seed !== nativeEvidenceSeed(turn.turnId, turn.attempt)
+          || snapshot.native.consent !== consent) {
+          throw new Error("Hosted evidence does not match its turn.");
+        }
+        const sealed = JSON.stringify(snapshot);
+        const { id } = publicEvidence(sealed);
+        db.prepare("INSERT INTO topic_public_sources VALUES (?, ?)").run(id, sealed);
+        db.prepare("INSERT INTO topic_hosted_sources VALUES (?, ?, ?)").run(turn.turnId, turn.attempt, id);
+      }
+    });
+  }
+
+  function hostedEvidenceFor(turn: ActiveTurn) {
+    return db.prepare(`SELECT s.id, s.snapshot FROM topic_hosted_sources h
+      JOIN topic_public_sources s ON s.id = h.evidenceId WHERE h.turnId = ? AND h.attempt = ?`)
+      .all(turn.turnId, turn.attempt).map((row) => {
+        const evidence = publicEvidence(String(row.snapshot));
+        if (row.id !== evidence.id || evidence.snapshot.native?.seed !== nativeEvidenceSeed(turn.turnId, turn.attempt)) {
+          throw new Error("Hosted evidence identity changed.");
+        }
+        return evidence;
+      });
+  }
+
   function deferResearch(turn: ActiveTurn, page: PublicPage) {
     return inboxTransaction(db, () => {
       if (activeTurn()?.turnId !== turn.turnId || !topic(turn.topicId)) throw new Error("Research turn is unavailable.");
@@ -802,10 +894,17 @@ export function openTopicState(path: string, options: {
     return true;
   }
 
-  return { access, accept, control, enrollment, topic, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
+  return { access, accept, control, enrollment, topic, hostedResearchConsent, pendingTurns, turnInputs, session, finalizeTurn, deliverNext, recoverDeliveries,
+    progressHeads, progressMessages, topicProcessingStatus,
+    noteProgress(topicId: number, messageId: number) {
+      db.prepare("INSERT INTO topic_progress_messages VALUES (?, ?)").run(topicId, messageId);
+    },
+    forgetProgress(topicId: number, messageId: number) {
+      db.prepare("DELETE FROM topic_progress_messages WHERE topicId = ? AND messageId = ?").run(topicId, messageId);
+    },
     bindWriter, activeTurn, lockNextBatch, claimTurn, noteCandidate, recordUsage, checkThread, prepareTurn, failTurn, retryTurn, retryDelivery,
     transcript, linkedReply, editContext, updateMedia, cachedMedia, finishUnavailable,
-    researchFor, deferResearch, cachedPublicPage, completeResearch,
+    researchFor, deferResearch, cachedPublicPage, completeResearch, saveHostedEvidence, hostedEvidenceFor,
     verifyIntegrity() {
       if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok"
         || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("Topic SQLite integrity check failed.");
