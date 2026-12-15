@@ -2,6 +2,24 @@
 
 Hinki's local acquisition service uses Telegram Private Topics and the official Codex SDK. SQLite holds originals and operational state. Private local Git holds canonical knowledge. The [implementation plan](docs/implementation-plan.md) defines scope, authorization and release gates.
 
+## Owner quick start
+
+After [one-time setup and production release](#one-time-expert-setup), start or restart the bot from this checkout:
+
+```sh
+pnpm bot
+```
+
+With the bot running, open a second terminal in this checkout and run:
+
+```sh
+pnpm bot invite:create
+```
+
+Send the printed link privately to the intended contributor. It expires after 48 hours and binds to the first account that redeems it. Creating it records your approval in advance. The contributor opens the link, taps **Start**, and accepts the two required terms in Telegram. They can start writing in a topic immediately. Web search is optional and can be enabled or changed later from the bot menu.
+
+To stop, press Ctrl+C and wait for the process to exit. Run `pnpm bot` again with the same `.env` and runtime directory to continue with the saved knowledge and native conversations. Keep the invitation link private.
+
 ## Development
 
 Use Node.js 24.3 or later and the pinned pnpm version.
@@ -13,7 +31,7 @@ pnpm check
 
 Use synthetic data for development. Keep the runtime, its Git repository and all checkpoint directories outside Git checkouts. Keep tokens, originals and logs private. The main Hinki checkout and database stay read-only.
 
-## Start the local service
+## Synthetic setup
 
 Run authorized synthetic checks with a disposable bot. Enable Private Topics and user topic creation in Telegram. The service verifies the bot ID, both topic settings and webhook status before polling. It uses the Bot API's normal acknowledgment offsets. Unauthorized updates are ignored individually. [Telegram Bot API](https://core.telegram.org/bots/api#getme)
 
@@ -77,7 +95,7 @@ from an index. [Codex sandbox and permissions](https://learn.chatgpt.com/docs/ag
 
 For expert scopes, web research requires the bound contributor's explicit
 `/consent_web_v1` in addition to the v2 source/rights and cloud consents
-and the existing owner activation. New contributors open the invitation and tap Telegram’s Start button.
+and the owner-approved invitation. New contributors open the invitation and tap Telegram’s Start button.
 Already enrolled contributors can open the bot menu and select **Настройки и помощь**.
 The bot displays the complete terms and separate accept and decline buttons.
 The host retains each recorded choice, the exact terms and the original
@@ -147,16 +165,21 @@ real processing. The configured path remains official ChatGPT login.
 [Consumer Terms of Use](https://openai.com/policies/row-terms-of-use/) ·
 [Service Terms](https://openai.com/policies/service-terms/)
 
-## Expert enrollment and activation
+## One-time expert setup
 
-Expert onboarding and processing require separate owner authorization under the implementation plan. Processing is disabled by default. Configure an external expert root, e.g. `HINKI_TOPIC_SCOPE=expert:pilot`, and a Telegram destination separate from synthetic operation. The initial service supports one expert grant per workspace. To reuse the legacy bot, verify the current legacy archive, stop all old writers and pollers, and set `HINKI_TOPIC_LEGACY_CUTOVER=1` in the expert configuration after founder authorization. The old SQLite archive and queue remain separate. The shared lease covers this checkout's historical and current startup paths. Stop pollers in other checkouts or hosts as part of cutover.
+Keep `HINKI_TOPIC_REAL_PROCESSING=0` until the founder authorizes the initial production release. Complete the [manual acceptance and hard release gate](docs/implementation-plan.md#manual-acceptance--replaces-stage-32-as-a-separate-assignment), including the [provider release gate](#provider-release-gate), isolation, restore and retention checks. Real processing uses the official isolated ChatGPT login.
 
-- Run `pnpm bot init`, then `pnpm bot invite:create` from a stopped service. The one-time invite link appears at creation. Send it privately after authorization.
-- Run `pnpm bot serve` with real processing disabled for host-only onboarding. Telegram presents the v2 source and cloud terms separately and then offers optional web consent. Declining a required consent leaves the contributor pending. Declining web search leaves ordinary processing available once the owner authorizes it. Legacy activations that lack current v2 terms require renewed acceptance and owner authorization. `pnpm bot invite:list` shows the current acceptance count and whether web consent exists.
-- After the release checks, confirm the enrolled account through your intended private contact and stop the service. Record owner authorization with `pnpm bot access:activate "$runtime" "$invite_id" --owner-authorized-release`. Enable processing explicitly with `HINKI_TOPIC_REAL_PROCESSING=1`, initialize official login for that isolated root, and restart. Only messages from the bound account dated after the activation second can enter the expert queue.
-- Use `pnpm bot invite:revoke "$runtime" "$invite_id"` for an unused invite or `pnpm bot access:revoke "$runtime" "$invite_id"` for enrolled access. These commands can run while serving. A revoked enrollment can be replaced before first activation. A different contributor after activation requires a separate scope, workspace and Telegram destination. An already-dispatched external request may complete while revocation takes effect.
+Create a private `.env` from [the example](.env.example). Set `HINKI_TOPIC_SCOPE=expert:pilot`, an absolute external `HINKI_TOPIC_ROOT`, the pinned `HINKI_CODEX_CLI` path, and the ID and token for a dedicated Telegram bot with Private Topics and user topic creation enabled. Use a separate bot and root for synthetic work. Configure the [local media tools](#local-media-preparation) before release. Run `pnpm bot init` once for the new root and [initialize its isolated login](#synthetic-setup). Keep this root and configuration across restarts.
 
-To exercise the invitation UX with a disposable bot, set `HINKI_TOPIC_TEST_ENROLLMENT=1` in synthetic configuration and use a separate pending test account. Only the configured synthetic grant receives processing access in this mode.
+After the founder authorizes production release, set `HINKI_TOPIC_REAL_PROCESSING=1` in `.env` once and follow the [owner quick start](#owner-quick-start). The running service can issue an invitation before anyone has enrolled. A declined required term leaves access closed until the contributor accepts it. The host checks the release setting, current required consents and access at processing time.
+
+The workspace supports one expert grant. Use `pnpm bot invite:list` to find the invite ID. Revoke an unused link with `pnpm bot invite:revoke /absolute/runtime invite-id` or revoke enrolled access with `pnpm bot access:revoke /absolute/runtime invite-id`. Both work while the bot is running. An expired invite or a revoked enrollment may be replaced before activation. After activation, use a separate scope, workspace and bot for a different contributor.
+
+Existing authorized grants retain their identity and sessions. Enrollments from older invitations that never carried owner processing approval do not gain it automatically. If no grant has ever been activated in the workspace, revoke the old invite or pending enrollment and issue a fresh link.
+
+For an authorized legacy bot cutover, verify the private legacy archive, stop old writers and pollers in all checkouts and hosts, and set `HINKI_TOPIC_LEGACY_CUTOVER=1` before startup. The legacy inbox and queue remain separate.
+
+To exercise the invitation UI with a disposable synthetic bot, set `HINKI_TOPIC_TEST_ENROLLMENT=1` and use a separate pending test account. Only the configured synthetic grant receives processing access in that mode.
 
 ## Telegram controls and live activity
 
@@ -165,8 +188,8 @@ or onboarding step. Contributors can read the terms, accept or decline each
 consent, change their web permission, check the current topic's processing
 status and get help with a stalled turn. The status check does not start
 another turn or resend a reply.
-The owner still approves activation, handles withdrawal of essential consents
-and inspects failed turns before retry. The previous commands remain available
+The owner handles withdrawal of essential consents and inspects failed turns
+before retry. The previous commands remain available
 for compatibility. Ordinary chat and media intake continue in Private Topics.
 
 Callbacks are handled entirely by the host. The database binds a button to
@@ -260,7 +283,7 @@ account. Keep expert operation disabled.
    required consent, reopen it through settings, then accept both required
    terms. Decline web research, open its terms again and change the choice.
    Tap an older button again and check the status and history stay correct.
-   Confirm the account is still pending owner authorization.
+   Confirm the test enrollment remains outside the synthetic processing grant.
 2. From the authorized synthetic processing account, send a short burst and
    a longer synthetic voice note or document in one topic. While it runs,
    send a message in a second topic. Look for an immediate silent receipt,

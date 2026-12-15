@@ -221,15 +221,16 @@ export function openTopicState(path: string, options: {
     throw error;
   }
 
-  const enrollment = topicEnrollment(db, botId, now);
+  const enrollment = topicEnrollment(db, botId, now, options.expertProcessing === true);
 
-  function access(authorId: number, chatId: number, date?: number) {
+  function access(authorId: number, chatId: number, date?: number, updateId?: number) {
     if (!isTelegramId(authorId) || authorId !== chatId) return;
     const grant = options.expertProcessing ? enrollment.activeGrant(authorId) : grantFor(authorId);
-    if (!grant?.id
-      || !Number.isSafeInteger(grant.from) || grant.from <= 0 || grant.from > now()
-      || (date !== undefined && (grant.classification === "expert"
-        ? date <= Math.floor(grant.from / 1000) : date < Math.floor(grant.from / 1000)))) return;
+    if (!grant?.id || !Number.isSafeInteger(grant.from) || grant.from <= 0 || grant.from > now()) return;
+    const cutoff = Math.floor(grant.from / 1000);
+    // Telegram timestamps are in seconds. Only a later update can enter during the consent second.
+    if (date !== undefined && (date < cutoff || (date === cutoff && grant.classification === "expert"
+      && (grant.consentUpdateId === null || updateId === undefined || updateId <= grant.consentUpdateId)))) return;
     return grant.id;
   }
 
@@ -248,7 +249,7 @@ export function openTopicState(path: string, options: {
 
   function control(event: AcceptedUpdate) {
     return inboxTransaction(db, () => {
-      const grantId = access(event.authorId, event.chatId, event.date);
+      const grantId = access(event.authorId, event.chatId, event.date, event.updateId);
       if (!grantId || db.prepare("INSERT OR IGNORE INTO topic_controls VALUES (?, ?, ?)")
         .run(botId, event.updateId, event.date).changes !== 1) return false;
       db.prepare(`
@@ -270,7 +271,7 @@ export function openTopicState(path: string, options: {
     if (event.kind !== "service" && (typeof text === "string" ? text.length > 4096
       || (!descriptor && (!text.trim() || topicControl(text))) : !descriptor)) return;
     return inboxTransaction(db, () => {
-      const grantId = access(authorId, chatId, date);
+      const grantId = access(authorId, chatId, date, updateId);
       if (!grantId) return;
       // Update IDs can restart after inactivity. Redelivery retains the event timestamp.
       if (db.prepare(`

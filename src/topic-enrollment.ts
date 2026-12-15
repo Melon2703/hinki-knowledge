@@ -22,9 +22,16 @@ const web = {
 const consents = [sources, cloud, web] as const;
 
 const unavailable = "Приглашение недействительно или уже использовано. Попросите владельца Hinki прислать новую ссылку.";
-const pending = "Согласия сохранены. Доступ появится после подтверждения владельцем Hinki. Пока не присылайте материалы.";
+const pending = "Согласия сохранены. Доступ пока закрыт. Обратитесь к владельцу Hinki.";
+const readyToChat = "Доступ открыт. Можно писать в существующей теме или создать новую.";
 
 export function initializeEnrollmentButtons(db: DatabaseSync) {
+  if (!db.prepare("PRAGMA table_info(topic_invites)").all().some(({ name }) => name === "ownerApprovedAt")) {
+    db.exec("ALTER TABLE topic_invites ADD COLUMN ownerApprovedAt INTEGER");
+  }
+  if (!db.prepare("PRAGMA table_info(topic_activation)").all().some(({ name }) => name === "consentUpdateId")) {
+    db.exec("ALTER TABLE topic_activation ADD COLUMN consentUpdateId INTEGER");
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS topic_enrollment_cards (
       token TEXT PRIMARY KEY, inviteId TEXT NOT NULL REFERENCES topic_invites(id),
@@ -74,7 +81,7 @@ export function topicControl(text: string) {
   return /^\s*\/(?:start|consent_[a-z0-9_]+)(?:@\w+)?(?:\s|$)/i.test(text);
 }
 
-export function topicEnrollment(db: DatabaseSync, botId: number, now: () => number) {
+export function topicEnrollment(db: DatabaseSync, botId: number, now: () => number, expertProcessing: boolean) {
   function enrollment(authorId: number, chatId: number) {
     return db.prepare(`
       SELECT id, startDate, startMessageId FROM topic_invites
@@ -95,6 +102,29 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
       .get(id, consent.command, consent.terms) !== undefined;
   }
 
+  function activateIfConsented(id: string, updateId: number) {
+    if (!accepted(id, sources) || !accepted(id, cloud)) return;
+    const at = now();
+    db.prepare(`
+      INSERT OR IGNORE INTO topic_activation (singleton, inviteId, approvedAt, authorizedAt, consentUpdateId)
+      SELECT 1, id, ?, ?, ? FROM topic_invites WHERE id = ? AND botId = ?
+        AND ownerApprovedAt IS NOT NULL AND ownerApprovedAt <= consumedAt
+        AND revokedAt IS NULL AND accessRevokedAt IS NULL
+    `).run(at, at, updateId, id, botId);
+  }
+
+  function activeGrant(authorId: number) {
+    const row = db.prepare(`
+      SELECT i.id, a.authorizedAt, a.consentUpdateId FROM topic_activation a JOIN topic_invites i ON i.id = a.inviteId
+      WHERE i.botId = ? AND i.authorId = ? AND i.chatId = ? AND i.role = 'expert' AND a.authorizedAt IS NOT NULL
+        AND i.consumedAt IS NOT NULL AND i.revokedAt IS NULL AND i.accessRevokedAt IS NULL
+    `).get(botId, authorId, authorId);
+    if (row && accepted(String(row.id), sources) && accepted(String(row.id), cloud)) {
+      return { id: String(row.id), from: Number(row.authorizedAt), consentUpdateId: row.consentUpdateId as number | null,
+        classification: "expert" as const };
+    }
+  }
+
   function card(id: string, screen: string, active: boolean): Notice {
     const consent = consents.find(({ command }) => command === screen);
     const token = randomBytes(16).toString("base64url");
@@ -103,16 +133,16 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
     if (consent) {
       const requiredAlreadyAccepted = consent !== web && accepted(id, consent);
       const label = consent === sources ? "Хранение и использование материалов"
-        : consent === cloud ? "Обработка в OpenAI Codex" : "Веб-поиск";
+        : consent === cloud ? "Обработка в OpenAI Codex" : "Веб-поиск по желанию";
       const choices = requiredAlreadyAccepted ? [] : consent === web
         ? [[button("Разрешить веб-поиск", "yes"), button("Без веб-поиска", "no")]]
         : [[button("Принимаю", "yes"), button("Не принимаю", "no")]];
-      return { ...base, text: `${label}\n\n${consent.terms}`,
+      return { ...base, text: `${consent === web && active ? readyToChat + "\n\n" : ""}${label}\n\n${consent.terms}`,
         keyboard: { inline_keyboard: [...choices, [button("Настройки", "back")]] } };
     }
     const webStatus = accepted(id, web) ? "разрешён" : "выключен";
     const ready = accepted(id, sources) && accepted(id, cloud);
-    const intro = active ? "Можно продолжать разговор в любой своей теме."
+    const intro = active ? readyToChat
       : ready ? pending : "Для работы нужны согласия на хранение и обработку материалов.";
     return { ...base, text: `${intro}\nВеб-поиск ${webStatus}.\n\n${screen === "help"
       ? "Пишите в теме обычными сообщениями. Если обработка зависла, напишите владельцу Hinki: он может проверить очередь и повторить обработку сохранённого сообщения. К нему также можно обратиться за отзывом основных согласий и удалением данных."
@@ -129,7 +159,7 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
     if (buttons) return card(id, next && !processingActive && (next !== web || !buttonDecision(id, web))
       ? next.command : "settings", processingActive);
     const intro = next === web
-      ? (processingActive ? "Вы можете продолжать работу без встроенного веб-поиска." : pending)
+      ? (processingActive ? readyToChat : pending)
       : "Аккаунт привязан. Доступ пока закрыт.";
     return next
       ? { text: `${intro}\n\n${next.terms}\n\nЕсли согласны, отправьте ${next.command}.`,
@@ -190,7 +220,8 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
         INSERT INTO topic_consents VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (inviteId, command) DO NOTHING
       `).run(current.id, consent.command, consent.terms, messageId, updateId, date, now(), prompt.messageId);
-      return status(current.id, processingActive);
+      if (consent === cloud) activateIfConsented(current.id, updateId);
+      return status(current.id, processingActive || (expertProcessing && Boolean(activeGrant(authorId))));
     });
   }
 
@@ -233,8 +264,10 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
         }
         db.prepare(`UPDATE topic_enrollment_cards SET decision = ?, decidedAt = ?, updateId = ? WHERE token = ?`)
           .run(action === "yes" ? "accept" : "decline", now(), event.updateId, token);
+        if (consent === cloud && action === "yes") activateIfConsented(current.id, event.updateId);
+        const processingActive = active || (expertProcessing && Boolean(activeGrant(event.authorId)));
         return { text: action === "yes" ? "Согласие сохранено." : "Отказ сохранён.",
-          next: card(current.id, nextScreen(action === "yes"), active) };
+          next: card(current.id, nextScreen(action === "yes"), processingActive) };
       });
     },
     activation() {
@@ -244,16 +277,7 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
         WHERE i.botId = ?
       `).get(botId) as { id: string; authorId: number; approvedAt: number } | undefined;
     },
-    activeGrant(authorId: number) {
-      const row = db.prepare(`
-        SELECT i.id, a.authorizedAt FROM topic_activation a JOIN topic_invites i ON i.id = a.inviteId
-        WHERE i.botId = ? AND i.authorId = ? AND i.chatId = ? AND i.role = 'expert' AND a.authorizedAt IS NOT NULL
-          AND i.consumedAt IS NOT NULL AND i.revokedAt IS NULL AND i.accessRevokedAt IS NULL
-      `).get(botId, authorId, authorId);
-      if (row && accepted(String(row.id), sources) && accepted(String(row.id), cloud)) {
-        return { id: String(row.id), from: Number(row.authorizedAt), classification: "expert" as const };
-      }
-    },
+    activeGrant,
     webConsentCommand(inviteId: string) {
       return accepted(inviteId, web) ? web.command : undefined;
     },
@@ -263,15 +287,6 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
         WHERE inviteId = ? AND screen = ? AND terms = ? AND decision = 'decline' ORDER BY rowid DESC LIMIT 1`)
         .get(inviteId, web.command, web.terms);
       return { command: web.command, withdrawal: lastWithdrawal ? String(lastWithdrawal.token) : null };
-    },
-    activate(id: string) {
-      return inboxTransaction(db, () => accepted(id, sources) && accepted(id, cloud) && db.prepare(`
-        INSERT INTO topic_activation (singleton, inviteId, approvedAt, authorizedAt)
-        SELECT 1, i.id, ?, ? FROM topic_invites i WHERE i.id = ? AND i.botId = ?
-          AND i.consumedAt IS NOT NULL AND i.revokedAt IS NULL AND i.accessRevokedAt IS NULL
-        ON CONFLICT(singleton) DO UPDATE SET authorizedAt = excluded.authorizedAt
-        WHERE topic_activation.inviteId = excluded.inviteId AND topic_activation.authorizedAt IS NULL
-      `).run(now(), now(), id, botId).changes === 1);
     },
     isEnrolled(authorId: number, chatId: number, id: string) {
       return enrollment(authorId, chatId)?.id === id;
@@ -291,12 +306,19 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
       }
       return false;
     },
-    create(username: string) {
+    create(username: string, ownerApproved = false) {
       if (!/^[A-Za-z0-9_]{5,32}$/.test(username)) throw new Error("Invalid Telegram bot username.");
       const id = randomUUID();
       const token = "hinki_" + randomBytes(24).toString("base64url");
-      db.prepare("INSERT INTO topic_invites (id, botId, digest, role, expiresAt) VALUES (?, ?, ?, 'expert', ?)")
-        .run(id, botId, digest(token), now() + 48 * 60 * 60_000);
+      const at = now();
+      inboxTransaction(db, () => {
+        if (ownerApproved && (db.prepare("SELECT 1 FROM topic_activation").get() || db.prepare(`
+          SELECT 1 FROM topic_invites WHERE botId = ? AND revokedAt IS NULL AND accessRevokedAt IS NULL
+            AND (consumedAt IS NOT NULL OR expiresAt > ?)
+        `).get(botId, at))) throw new Error("This expert workspace already has an invite or enrollment.");
+        db.prepare("INSERT INTO topic_invites (id, botId, digest, role, expiresAt, ownerApprovedAt) VALUES (?, ?, ?, 'expert', ?, ?)")
+          .run(id, botId, digest(token), at + 48 * 60 * 60_000, ownerApproved ? at : null);
+      });
       return { id, link: `https://t.me/${username}?start=${token}` };
     },
     list() {

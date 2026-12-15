@@ -2,11 +2,11 @@
 
 Plan v2.6 · 2026-12-15
 
-Checkout `main` at `59e3988` with the targeted active-turn web withdrawal fix.
+Checkout `main` at `340fe70` with the expert onboarding and startup changes.
 
-Current assignment **Active-turn web consent withdrawal — engineering PASS**
+Current assignment **Expert onboarding and startup simplification — engineering PASS**
 
-Next eligible action **Run synthetic Telegram UX acceptance on the intended clients. Before an expert pilot, confirm the intended provider entitlement and complete contributor consent and owner activation.**
+Next eligible action **Run synthetic Telegram UX acceptance on the intended clients. Confirm provider entitlement and obtain separate founder production release authorization before issuing a real invitation.**
 
 ## Ledger
 
@@ -21,11 +21,19 @@ Next eligible action **Run synthetic Telegram UX acceptance on the intended clie
 | Owner Manual Acceptance | PASS | The owner confirmed the synthetic Telegram walkthrough worked, including the correct route after restart. Evidence below. [Acceptance runbook](README.md#owner-synthetic-acceptance). |
 | Native autonomous research in an isolated synthetic scope | PASS | Pinned SDK/CLI 0.177.4, official ChatGPT login, Luna Medium. Independently found IANA starting from a new RFC URL. A fresh BIPM/NIST comparison on the final retention path committed two matched sources in one turn. |
 | Native autonomous research in an expert scope | PASS, deterministic | The normal path enables the existing native SDK tool only for an activated expert grant with exact delivered `/consent_web_v1` terms accepted. No expert catalog is required. Offline tests used fabricated material and a fake SDK stream. |
+| Expert onboarding and startup simplification | PASS, deterministic | Live invitation creation, automatic consent-gated activation, release denial and ordinary restart verified with offline fixtures. |
 | Active-turn web consent withdrawal | PASS, deterministic and process-level | Verified cancellation, rollback, no-web retry, other-topic processing, progress cleanup and the unchanged fail-closed gate. The Telegram client scenario remains UNVERIFIED. |
 | Proactive knowledge acquisition | PASS, limited synthetic sample | The final Orebi dialogue elicited decision criteria, saved the answer, reused it in a second topic and closed the conversation without a follow-up. See observations below. |
 | Attribution correction | PASS, one synthetic turn | Original Dadi relationship error was in canonical Markdown only. A fresh Iori turn kept firsthand, reported and recommended material separate in both Telegram text and Git. |
 | Final Telegram acceptance | UNVERIFIED | [Owner scenario](README.md#final-pre-pilot-telegram-acceptance) is ready. |
-| Expert pilot and publication | UNVERIFIED | Verify the intended account's entitlement for this unattended workflow, then obtain separate owner activation and the applicable contributor consents. Publication requires separate authorization. |
+| Expert pilot and publication | UNVERIFIED | Verify the intended account's entitlement for this unattended workflow, then obtain separate founder production release authorization and the applicable contributor consents. Publication requires separate authorization. |
+
+## Expert onboarding and startup evidence
+
+- The owner CLI writes advance approval at invitation creation. Invite creation uses the already registered Telegram destination and a SQLite transaction independent of the polling lease. The final required consent and activation commit together before the acknowledgment. Optional hosted web permission remains independent. Historical authorizations retain their writer key and cutoff. Older pending invitations receive no new approval during migration.
+- Eight focused tests passed. They cover single redemption, durable button evidence, the consent boundary within a Telegram timestamp second, release separation, legacy grant migration, session reuse and web withdrawal. An offline CLI smoke used a disposable checkout, Telegram transport stubs and a fixture login check. It started without an enrollment, issued an invite with the poller lease held, observed the writer attach after required consent, and restarted against the same database.
+- `pnpm check` passed with 75 tests passing and one skip because the Darwin process table was unavailable in this environment. The pnpm dependency preflight was disabled to use the installed dependency tree after pnpm requested a non-interactive modules purge. `git diff --check` passed.
+- Live Telegram enrollment on the intended clients remains unverified. Provider entitlement and founder production release remain pending. No real expert or provider processing was started. The implementation plan was untouched and semantic benchmarks were not rerun.
 
 ## Active-turn web withdrawal evidence
 

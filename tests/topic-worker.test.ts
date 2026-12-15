@@ -918,7 +918,7 @@ test("expert web withdrawal cancels, recovers and retries while complete access 
     now: () => now, batching: { quietMs: 0, capMs: 0 },
   });
   t.after(() => state.close());
-  const invite = state.enrollment.create("disposable_hinki_bot");
+  const invite = state.enrollment.create("disposable_hinki_bot", true);
   const token = new URL(invite.link).searchParams.get("start");
   const date = Math.floor(now / 1000) + 1;
   function update(id: number, text: string, threadId = 1) {
@@ -938,7 +938,7 @@ test("expert web withdrawal cancels, recovers and retries while complete access 
   assert.match(offer?.text ?? "", /не может проверить каждый/);
   command(6, "/consent_web_v1");
   assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
-  assert.equal(state.enrollment.activate(invite.id), true);
+  assert.equal(state.access(42, 42), invite.id);
   function enqueue(id: number, text: string, threadId = 1) {
     const event = privateTopicUpdate(update(id, text, threadId));
     assert.equal(event?.kind, "message");

@@ -469,9 +469,13 @@ test("pending enrollment and separate versioned consents stay outside the archiv
 
 test("native consent cards bind actions to the delivered bot message and persist before callback acknowledgment", async (t) => {
   const { open, path } = setup(t);
-  const state = open();
-  const invite = state.enrollment.create("disposable_hinki_bot");
-  const token = new URL(invite.link).searchParams.get("start");
+  const owner = open();
+  const activeAt = date + 100;
+  const state = openTopicState(path, {
+    botId, grantFor: () => undefined, expertProcessing: true, now: () => activeAt * 1000,
+  });
+  t.after(() => state.close());
+  let inviteId = "";
   const stop = new AbortController();
   const reader = new DatabaseSync(path, { readOnly: true });
   t.after(() => reader.close());
@@ -486,27 +490,35 @@ test("native consent cards bind actions to the delivered bot message and persist
       message: { message_id: shown.id, date, message_thread_id: 10, chat: { type: "private", id: other },
         from: { id: botId, is_bot: true }, ...overrides } } };
   };
+  const contributorMessage = (id: number) => fixture(id, 10, {
+    date: activeAt, chat: { id: other, type: "private" }, from: { id: other, is_bot: false },
+  });
   let poll = 0;
   await pollTopicIntake({
     async getUpdates() {
       switch (poll++) {
-        case 0: return [fixture(20, 10, { text: "/start " + token, chat: { id: other, type: "private" },
-          from: { id: other, is_bot: false } })];
+        case 0: {
+          const invite = owner.enrollment.create("disposable_hinki_bot", true);
+          inviteId = invite.id;
+          const token = new URL(invite.link).searchParams.get("start");
+          return [fixture(20, 10, { text: "/start " + token, chat: { id: other, type: "private" },
+            from: { id: other, is_bot: false } })];
+        }
         case 1: return [ticket(0, "yes", 121, { message_thread_id: 11 }),
           ticket(0, "yes", 122, { from: { id: 99, is_bot: true } }),
           ticket(0, "yes", 123, { chat: { id: user, type: "private" } }), ticket(0, "yes", 124)];
-        case 2: return [ticket(0, "no", 125), ticket(1, "yes", 126)];
+        case 2: return [ticket(0, "no", 125), contributorMessage(25), ticket(1, "yes", 126)];
         case 3: return [ticket(2, "no", 127)];
         case 4:
-          assert.equal(state.enrollment.activate(invite.id), true);
-          assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
+          assert.equal(state.access(other, other), inviteId);
+          assert.equal(state.enrollment.webConsentCommand(inviteId), undefined);
           return [ticket(3, "web", 128)];
         case 5: return [ticket(4, "yes", 129)];
         case 6:
-          assert.equal(state.enrollment.webConsentCommand(invite.id), "/consent_web_v1");
+          assert.equal(state.enrollment.webConsentCommand(inviteId), "/consent_web_v1");
           return [ticket(5, "web", 130)];
         case 7: return [ticket(6, "no", 131)];
-        case 8: return [ticket(7, "status", 132)];
+        case 8: return [ticket(7, "status", 132), contributorMessage(33)];
         default: stop.abort(); return [];
       }
     },
@@ -520,6 +532,10 @@ test("native consent cards bind actions to the delivered bot message and persist
     },
     async answerCallback(id, text) {
       acks.push(text);
+      if (id === "126") {
+        assert.equal(reader.prepare("SELECT inviteId, consentUpdateId FROM topic_activation").get()?.inviteId, inviteId);
+        assert.equal(reader.prepare("SELECT consentUpdateId FROM topic_activation").get()?.consentUpdateId, 126);
+      }
       if (id === "124") {
         persistedAtAck = reader.prepare("SELECT decision, terms, messageId FROM topic_enrollment_cards WHERE updateId = 124").get();
       }
@@ -528,18 +544,19 @@ test("native consent cards bind actions to the delivered bot message and persist
   }, state, AbortSignal.any([stop.signal, signal()]));
   assert.equal(acks.filter((ack) => ack.includes("недоступна")).length, 4);
   assert.equal(removed.length, 7);
-  assert.match(acks.at(-1) ?? "", /Доступ пока закрыт/);
+  assert.match(acks.at(-1) ?? "", /В этой теме/);
   assert.ok(persistedAtAck && typeof persistedAtAck === "object");
   assert.equal((persistedAtAck as { decision: string }).decision, "accept");
   assert.equal((persistedAtAck as { messageId: number }).messageId, cards[0].id);
   assert.match(String((persistedAtAck as { terms: string }).terms), /сохранять присланные/);
-  assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
-  assert.equal(state.enrollment.activeGrant(other)?.id, invite.id);
-  assert.match(cards[2].text, /не может проверить каждый/);
+  assert.equal(state.enrollment.webConsentCommand(inviteId), undefined);
+  assert.equal(state.enrollment.activeGrant(other)?.id, inviteId);
+  assert.match(cards[2].text, /Доступ открыт[\s\S]*не может проверить каждый/);
   assert.deepEqual(reader.prepare(`SELECT decision FROM topic_enrollment_cards
     WHERE screen = '/consent_web_v1' AND decision IS NOT NULL ORDER BY rowid`).all().map((row) => row.decision),
   ["decline", "accept", "decline"]);
-  assert.equal(state.pendingTurns().length, 0);
+  assert.equal(state.pendingTurns().length, 1);
+  assert.deepEqual(reader.prepare("SELECT messageId FROM submissions").all().map((row) => row.messageId), [33]);
 });
 
 test("temporary progress is routed, throttled, ignores a stale turn and clears durable handles", async (t) => {
@@ -586,65 +603,99 @@ test("temporary progress is routed, throttled, ignores a stale turn and clears d
   assert.deepEqual(state.progressMessages(), []);
 });
 
-test("expert processing requires both consents, owner activation and post-activation input, and observes live revocation", (t) => {
+test("expert invite approval, required consent, and the release switch independently gate processing", (t) => {
   const { open, path } = setup(t);
   const owner = open();
-  let now = (date + 200) * 1000 + 500;
-  const state = openTopicState(path, { botId, grantFor: () => undefined, expertProcessing: true, now: () => now });
-  t.after(() => state.close());
-  const invite = state.enrollment.create("disposable_hinki_bot");
-  const token = new URL(invite.link).searchParams.get("start");
+  const now = (date + 200) * 1000 + 500;
+  const serviceOptions = { botId, grantFor: () => undefined, now: () => now, expertProcessing: true };
+  const state = openTopicState(path, serviceOptions);
+  const offline = openTopicState(path, { ...serviceOptions, now: () => now + 60_000, expertProcessing: false });
+  t.after(() => { state.close(); offline.close(); });
   const command = (messageId: number, text: string) => state.enrollment.command({
     authorId: other, chatId: other, date, messageId, updateId: messageId,
   }, text);
-  const first = command(1, "/start " + token);
-  assert.ok(first?.prompt);
-  assert.equal(owner.enrollment.activate(invite.id), false);
-  state.enrollment.notePrompt(other, other, 10, first.prompt, 2);
-  const next = command(3, "/consent_sources_v2");
-  assert.ok(next?.prompt);
-  state.enrollment.notePrompt(other, other, 10, next.prompt, 4);
-  assert.equal(owner.enrollment.activate(invite.id), false);
-  command(5, "/consent_cloud_v2");
-  assert.equal(state.access(other, other), undefined);
-  assert.equal(state.enrollment.activate(invite.id), true);
-  assert.equal(state.enrollment.activate(invite.id), false);
-  const cutoff = Math.floor(now / 1000);
-  assert.equal(state.access(other, other, cutoff), undefined);
-  assert.equal(state.access(other, other + 1), undefined);
-  assert.equal(owner.access(other, other), undefined);
-  now += 1000;
-  assert.equal(state.access(other, other, cutoff + 1), invite.id);
+  function acceptRequired(link: string, firstId: number) {
+    const first = command(firstId, "/start " + new URL(link).searchParams.get("start"));
+    assert.ok(first?.prompt);
+    assert.equal(state.access(other, other), undefined);
+    state.enrollment.notePrompt(other, other, 10, first.prompt, firstId + 1);
+    const next = command(firstId + 2, "/consent_sources_v2");
+    assert.ok(next?.prompt);
+    assert.equal(state.access(other, other), undefined);
+    state.enrollment.notePrompt(other, other, 10, next.prompt, firstId + 3);
+    command(firstId + 4, "/consent_cloud_v2");
+  }
 
-  // Reopen a disposable database with the previous activation schema and consent versions.
-  const beforeUpgrade = new DatabaseSync(path);
-  try {
-    beforeUpgrade.exec(`
-      ALTER TABLE topic_activation DROP COLUMN authorizedAt;
-      UPDATE topic_consents SET command = replace(command, '_v2', '_v1');
-      UPDATE topic_consent_prompts SET command = replace(command, '_v2', '_v1');
-    `);
-  } finally { beforeUpgrade.close(); }
-  const upgraded = openTopicState(path, { botId, grantFor: () => undefined, expertProcessing: true, now: () => now });
-  t.after(() => upgraded.close());
-  assert.equal(upgraded.access(other, other), undefined);
-  assert.equal(owner.enrollment.activate(invite.id), false);
-  now += 60_000;
-  const sources = command(6, "/start");
-  assert.ok(sources?.prompt);
-  state.enrollment.notePrompt(other, other, 10, sources.prompt, 7);
-  const cloud = command(8, "/consent_sources_v2");
+  const legacy = owner.enrollment.create("disposable_hinki_bot");
+  acceptRequired(legacy.link, 1);
+  assert.equal(state.enrollment.activation(), undefined);
+  assert.equal(state.access(other, other), undefined);
+  assert.throws(() => owner.enrollment.create("disposable_hinki_bot", true), /already has an invite or enrollment/);
+  assert.equal(owner.enrollment.revokeAccess(legacy.id), true);
+
+  const invite = owner.enrollment.create("disposable_hinki_bot", true);
+  assert.throws(() => state.enrollment.create("disposable_hinki_bot", true), /already has an invite or enrollment/);
+  // Let the enrollment rate limit reset and simulate a restart of the polling connection.
+  const cutoff = Math.floor(now / 1000);
+  const reopened = openTopicState(path, { ...serviceOptions, now: () => now + 60_000 });
+  t.after(() => reopened.close());
+  const token = new URL(invite.link).searchParams.get("start");
+  const event = { authorId: other, chatId: other, date: cutoff + 60 };
+  const first = reopened.enrollment.command({ ...event, messageId: 10, updateId: 10 }, "/start " + token);
+  assert.ok(first?.prompt);
+  reopened.enrollment.notePrompt(other, other, 10, first.prompt, 11);
+  const cloud = reopened.enrollment.command({ ...event, messageId: 12, updateId: 12 }, "/consent_sources_v2");
   assert.ok(cloud?.prompt);
-  state.enrollment.notePrompt(other, other, 10, cloud.prompt, 9);
-  command(10, "/consent_cloud_v2");
-  assert.equal(upgraded.access(other, other), undefined);
-  assert.equal(upgraded.enrollment.activate(invite.id), true);
-  assert.equal(upgraded.enrollment.activation()?.approvedAt, cutoff * 1000 + 500);
-  const newCutoff = Math.floor(now / 1000);
-  assert.equal(upgraded.access(other, other, newCutoff), undefined);
-  assert.equal(upgraded.access(other, other, newCutoff + 1), invite.id);
+  reopened.enrollment.notePrompt(other, other, 10, cloud.prompt, 13);
+  assert.equal(reopened.access(other, other), undefined);
+  reopened.enrollment.command({ ...event, messageId: 14, updateId: 14 }, "/consent_cloud_v2");
+  assert.equal(reopened.access(other, other), invite.id);
+  assert.equal(offline.access(other, other), undefined);
+  assert.equal(reopened.enrollment.webConsentCommand(invite.id), undefined);
+  assert.equal(reopened.access(other, other, event.date - 1, 100), undefined);
+  assert.equal(reopened.access(other, other, event.date, 13), undefined);
+  assert.equal(reopened.access(other, other, event.date, 14), undefined);
+  assert.equal(reopened.access(other, other + 1, event.date, 15), undefined);
+  assert.equal(reopened.access(other, other, event.date, 15), invite.id);
+  assert.equal(reopened.access(other, other, event.date + 1), invite.id);
   assert.equal(owner.enrollment.revokeAccess(invite.id), true);
-  assert.equal(upgraded.access(other, other, newCutoff + 1), undefined);
+  assert.equal(reopened.access(other, other), undefined);
+  assert.throws(() => owner.enrollment.create("disposable_hinki_bot", true), /already has an invite or enrollment/);
+});
+
+test("enrollment schema upgrade retains the legacy approved writer identity and cutoff", (t) => {
+  const { open, path } = setup(t);
+  const old = open();
+  const invite = old.enrollment.create("disposable_hinki_bot");
+  const event = { authorId: other, chatId: other, date };
+  const acceptCommand = (messageId: number, text: string) =>
+    old.enrollment.command({ ...event, messageId, updateId: messageId }, text);
+  const source = acceptCommand(1, "/start " + new URL(invite.link).searchParams.get("start"));
+  assert.ok(source?.prompt);
+  old.enrollment.notePrompt(other, other, null, source.prompt, 2);
+  const cloud = acceptCommand(3, "/consent_sources_v2");
+  assert.ok(cloud?.prompt);
+  old.enrollment.notePrompt(other, other, null, cloud.prompt, 4);
+  acceptCommand(5, "/consent_cloud_v2");
+  old.close();
+
+  const approvedAt = (date + 100) * 1000;
+  const authorizedAt = approvedAt + 60_000;
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      ALTER TABLE topic_invites DROP COLUMN ownerApprovedAt;
+      ALTER TABLE topic_activation DROP COLUMN consentUpdateId;
+    `);
+    db.prepare("INSERT INTO topic_activation (singleton, inviteId, approvedAt, authorizedAt) VALUES (1, ?, ?, ?)")
+      .run(invite.id, approvedAt, authorizedAt);
+  } finally { db.close(); }
+
+  const upgraded = openTopicState(path, { botId, grantFor: () => undefined, expertProcessing: true, now: () => authorizedAt });
+  t.after(() => upgraded.close());
+  assert.deepEqual({ ...upgraded.enrollment.activation() }, { id: invite.id, authorId: other, approvedAt });
+  assert.equal(upgraded.access(other, other, authorizedAt / 1000, 100), undefined);
+  assert.equal(upgraded.access(other, other, authorizedAt / 1000 + 1), invite.id);
 });
 
 test("media intake acknowledges only after retaining the descriptor, exact caption and hidden link", async (t) => {

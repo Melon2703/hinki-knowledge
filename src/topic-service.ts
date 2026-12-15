@@ -138,7 +138,8 @@ export function verifyCodex(workspace: RuntimeWorkspace, cli: string | undefined
 type Worker = Parameters<Parameters<typeof withTopicWorker>[1]>[0];
 
 export async function serveTopics(telegram: ReturnType<typeof telegramClient>, state: ReturnType<typeof openTopicState>,
-  worker: Worker | undefined, enrollmentEnabled: boolean, shutdown: AbortController) {
+  runWorker: ((processQueue: (worker: Worker) => Promise<void>) => Promise<void>) | undefined,
+  enrollmentEnabled: boolean, shutdown: AbortController) {
   const { signal } = shutdown;
   if (enrollmentEnabled) await telegram.setContributorMenu(signal).catch(() => undefined);
   let activity: TopicActivity | undefined;
@@ -160,8 +161,8 @@ export async function serveTopics(telegram: ReturnType<typeof telegramClient>, s
       await delay(250, undefined, { signal });
     }
   }
-  const tasks = [pollTopicIntake(telegram, state, signal, enrollmentEnabled, worker !== undefined)];
-  if (worker) tasks.push(processQueue(worker), showProgress());
+  const tasks = [pollTopicIntake(telegram, state, signal, enrollmentEnabled, runWorker !== undefined)];
+  if (runWorker) tasks.push(runWorker(processQueue), showProgress());
   const results = await Promise.allSettled(tasks.map(async (task) => {
     try { await task; }
     catch (error) {

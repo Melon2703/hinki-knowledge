@@ -56,7 +56,7 @@ export function pollTopicIntake(
     const event = privateTopicUpdate(update);
     if (!event || event.authorId !== event.chatId) return;
     const { text, authorId, chatId, date } = event;
-    const authorized = () => state.access(authorId, chatId, date);
+    const authorized = () => state.access(authorId, chatId, date, event.updateId);
     if (event.kind === "malformed-topic") {
       if (authorized()) console.error("Telegram update rejected because its topic route is invalid.");
       return;
