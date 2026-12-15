@@ -257,6 +257,13 @@ export function topicEnrollment(db: DatabaseSync, botId: number, now: () => numb
     webConsentCommand(inviteId: string) {
       return accepted(inviteId, web) ? web.command : undefined;
     },
+    webConsent(inviteId: string) {
+      if (!accepted(inviteId, web)) return;
+      const lastWithdrawal = db.prepare(`SELECT token FROM topic_enrollment_cards
+        WHERE inviteId = ? AND screen = ? AND terms = ? AND decision = 'decline' ORDER BY rowid DESC LIMIT 1`)
+        .get(inviteId, web.command, web.terms);
+      return { command: web.command, withdrawal: lastWithdrawal ? String(lastWithdrawal.token) : null };
+    },
     activate(id: string) {
       return inboxTransaction(db, () => accepted(id, sources) && accepted(id, cloud) && db.prepare(`
         INSERT INTO topic_activation (singleton, inviteId, approvedAt, authorizedAt)

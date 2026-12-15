@@ -187,9 +187,20 @@ procedure. Status messages are deleted as their topic becomes idle and during
 graceful shutdown. The next service start retries cleanup for saved message
 IDs. A Telegram timeout after accepting a send can leave a status whose ID the
 host never received. Cleanup in that case may require deleting it in Telegram.
-A web permission change prevents future dispatch with the old setting. If
-cancellation leaves the writer's shutdown unconfirmed, use the existing owner
-recovery procedure before replaying the turn.
+A web withdrawal is saved before Telegram receives its acknowledgment. The
+host cancels any active hosted-web turn under that permission and switches
+its progress back to queued. Once the SDK stream has settled and macOS
+confirms the writer and its descendants are gone, the host discards the
+draft and retries the saved inputs without hosted web. Other authorized
+topics can proceed during the retry backoff. Full access revocation blocks
+both processing and reply delivery. External requests already dispatched
+may still complete.
+
+Automatic recovery depends on a readable macOS process table. An unreadable
+table, a stalled stream or a surviving process whose origin is ambiguous
+keeps the service paused and the work tree held for the existing owner
+recovery procedure. A newly orphaned process from another application can
+also make termination ambiguous.
 
 Telegram documents `sendMessageDraft` for private threads as a 30-second
 preview, with normal sending required to persist a final answer. It does not
@@ -260,6 +271,15 @@ account. Keep expert operation disabled.
    remains after delivery. Stop the service during synthetic work and verify
    cleanup on shutdown or restart. Check the presentation on the intended
    Telegram clients.
+4. In a separately authorized disposable consent-gated test setup with an
+   owner-controlled test account and fabricated messages, start a web
+   research turn. While its web status is visible, choose **Без веб-поиска**
+   under **Настройки и помощь → Веб-поиск** and send a message in a second topic.
+   Verify the refusal is saved, the second topic gets a reply, the first
+   turn retries without web, and both temporary statuses clear. Inspect the
+   first turn for one final reply and at most one knowledge commit. The
+   synthetic web environment switch alone bypasses the consent UI gate for
+   processing.
 
 ## Final pre-pilot Telegram acceptance
 

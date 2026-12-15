@@ -2,9 +2,9 @@
 
 Plan v2.6 · 2026-12-15
 
-Checkout `main` at `86cd436` with the public research, proactive acquisition, pre-pilot and Telegram UX working-tree changes.
+Checkout `main` at `59e3988` with the targeted active-turn web withdrawal fix.
 
-Current assignment **Telegram UX and live activity — engineering PASS**
+Current assignment **Active-turn web consent withdrawal — engineering PASS**
 
 Next eligible action **Run synthetic Telegram UX acceptance on the intended clients. Before an expert pilot, confirm the intended provider entitlement and complete contributor consent and owner activation.**
 
@@ -21,10 +21,43 @@ Next eligible action **Run synthetic Telegram UX acceptance on the intended clie
 | Owner Manual Acceptance | PASS | The owner confirmed the synthetic Telegram walkthrough worked, including the correct route after restart. Evidence below. [Acceptance runbook](README.md#owner-synthetic-acceptance). |
 | Native autonomous research in an isolated synthetic scope | PASS | Pinned SDK/CLI 0.177.4, official ChatGPT login, Luna Medium. Independently found IANA starting from a new RFC URL. A fresh BIPM/NIST comparison on the final retention path committed two matched sources in one turn. |
 | Native autonomous research in an expert scope | PASS, deterministic | The normal path enables the existing native SDK tool only for an activated expert grant with exact delivered `/consent_web_v1` terms accepted. No expert catalog is required. Offline tests used fabricated material and a fake SDK stream. |
+| Active-turn web consent withdrawal | PASS, deterministic and process-level | Verified cancellation, rollback, no-web retry, other-topic processing, progress cleanup and the unchanged fail-closed gate. The Telegram client scenario remains UNVERIFIED. |
 | Proactive knowledge acquisition | PASS, limited synthetic sample | The final Orebi dialogue elicited decision criteria, saved the answer, reused it in a second topic and closed the conversation without a follow-up. See observations below. |
 | Attribution correction | PASS, one synthetic turn | Original Dadi relationship error was in canonical Markdown only. A fresh Iori turn kept firsthand, reported and recommended material separate in both Telegram text and Git. |
 | Final Telegram acceptance | UNVERIFIED | [Owner scenario](README.md#final-pre-pilot-telegram-acceptance) is ready. |
 | Expert pilot and publication | UNVERIFIED | Verify the intended account's entitlement for this unattended workflow, then obtain separate owner activation and the applicable contributor consents. Publication requires separate authorization. |
+
+## Active-turn web withdrawal evidence
+
+- The installed TypeScript SDK 0.177.4 hands cancellation to Node's
+  child-process signal. A local process fixture confirmed that the SDK can
+  reject with `AbortError` while its child remains alive. The pinned CLI
+  handles `SIGTERM` as a turn interrupt once its handler is active.
+  [Pinned CLI interrupt and shutdown code](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/exec/src/lib.rs)
+- After the hosted turn's SDK stream settles, the host compares macOS process
+  snapshots from before dispatch and after cancellation. It requires the
+  service's children and any newly orphaned or unaccounted processes to
+  clear before rollback. Darwin reparents orphans to PID 1. An ambiguous
+  process, including an unrelated new orphan, or a failed probe retains the
+  owner recovery gate. This automatic verification currently requires a
+  readable Darwin process table.
+  [Darwin process exit and reparenting](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c)
+- The process-level regression used the pinned SDK, a local fixture executable
+  and a detached descendant. It confirmed that an early stream error waits
+  for the descendant to exit and that a surviving descendant remains
+  unverified. Worker tests used fabricated messages and delivered-button
+  fixtures. They covered revocation before acknowledgment through the
+  existing intake transaction, no-web retry after rollback, another topic
+  during backoff, progress cleanup, one commit and one reply, changed
+  permission after rapid reacceptance, and complete access revocation.
+  Cancellation cannot recall requests already dispatched to external
+  services.
+- `pnpm check` passed all 75 tests on macOS, including the subprocess test
+  with access to the host process table. `git diff --check` passed.
+- No live model call or live Telegram polling ran. No real expert was
+  activated and no real expert material was processed. Use the
+  [Telegram UX acceptance scenario](README.md#telegram-ux-acceptance)
+  for client verification.
 
 ## Telegram UX evidence
 

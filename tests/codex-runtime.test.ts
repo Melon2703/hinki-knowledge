@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Input, ThreadEvent, ThreadOptions, Usage } from "@openai/codex-sdk";
 import { CodexTurnError, createCodexRuntime, knowledgeCodexSettings, resolveCodexSettings } from "../src/codex-runtime.ts";
-import type { RuntimeWorkspace } from "../src/runtime-workspace.ts";
+import { codexProcessTable, possibleCodexWriters } from "../src/codex-writer-exit.ts";
+import { initializeRuntimeWorkspace, type RuntimeWorkspace } from "../src/runtime-workspace.ts";
 
 const usage: Usage = {
   input_tokens: 11, cached_input_tokens: 2, cache_write_input_tokens: 3, output_tokens: 4, reasoning_output_tokens: 1,
@@ -143,6 +147,69 @@ test("forwards active cancellation and refuses an aborted turn even if a termina
   await assert.rejects(run({ signal: controller.signal }), { name: "AbortError", candidateThreadId: "native-a" });
   await assert.rejects(run({ signal: controller.signal }), { name: "AbortError" });
   assert.equal(calls.length, 1);
+});
+
+test("the writer check treats reparented processes and reused PIDs as ambiguous", () => {
+  const before = new Map([
+    [1, { parent: 0, started: "old" }],
+    [20, { parent: 1, started: "old" }],
+    [25, { parent: 1, started: "old" }],
+  ]);
+  const stopped = new Map(before).set(30, { parent: 25, started: "new" });
+  assert.equal(possibleCodexWriters(before, stopped, 20), false);
+  assert.equal(possibleCodexWriters(before, new Map(stopped).set(35, { parent: 20, started: "new" }), 20), true);
+  assert.equal(possibleCodexWriters(before, new Map(stopped).set(25, { parent: 1, started: "new" }), 20), true);
+  assert.equal(possibleCodexWriters(before, new Map(stopped).set(35, { parent: 1, started: "new" }), 20), true);
+  assert.equal(possibleCodexWriters(before, new Map(stopped).set(35, { parent: 99, started: "new" }), 20), true);
+});
+
+test("the pinned SDK abort waits for verified writer exit, including a detached descendant", { timeout: 16_000 }, async (t) => {
+  if (!await codexProcessTable()) return t.skip("Darwin process table is unavailable in this environment.");
+  const dir = mkdtempSync(join(tmpdir(), "hinki-sdk-abort-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runtime = initializeRuntimeWorkspace(join(dir, "runtime"), "synthetic");
+  for (const descendantMs of [900, 15_000]) {
+    const executable = join(dir, `fixture-${descendantMs}`);
+    const pidFile = executable + ".pid";
+    writeFileSync(executable, `#!${process.execPath}
+const child = require("node:child_process").spawn(process.execPath, ["-e",
+  "setTimeout(() => {}, ${descendantMs})"], { detached: true, stdio: "ignore" });
+child.unref();
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+process.on("SIGTERM", () => {
+  fs.closeSync(1);
+  fs.closeSync(2);
+  setTimeout(() => process.exit(1), 250);
+});
+console.log(JSON.stringify({type: "thread.started", thread_id: String(process.pid)}));
+`, { mode: 0o700 });
+    const controller = new AbortController();
+    const expectedStopped = descendantMs < 1_000;
+    let cliPid: number | undefined;
+    let descendantPid: number | undefined;
+    try {
+      await assert.rejects(createCodexRuntime(runtime, undefined, undefined, executable).run("synthetic turn", {
+        signal: controller.signal,
+        authorizeHostedWeb: () => true,
+        onHostedWebItem: () => assert.fail("Unexpected hosted search"),
+        onThreadStarted(id) {
+          cliPid = Number(id);
+          descendantPid = Number(readFileSync(pidFile, "utf8"));
+          controller.abort();
+        },
+      }), { name: "AbortError", processExitedCleanly: expectedStopped });
+      assert.ok(cliPid && descendantPid);
+      assert.throws(() => process.kill(cliPid!, 0), { code: "ESRCH" });
+      if (expectedStopped) assert.throws(() => process.kill(descendantPid!, 0), { code: "ESRCH" });
+      else assert.equal(process.kill(descendantPid, 0), true);
+    } finally {
+      if (descendantPid) {
+        try { process.kill(descendantPid, "SIGKILL"); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+      }
+    }
+  }
 });
 
 test("passes only the scoped current photo paths as native image inputs", async () => {

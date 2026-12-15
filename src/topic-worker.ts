@@ -116,7 +116,7 @@ export function withTopicWorker<T>(options: {
   interruptedWritersStopped?: boolean;
   checkpoint?: (phase: "prepared" | "committed") => void;
 }, work: (worker: {
-  runNext: (signal: AbortSignal, activity?: (status: TopicActivity) => void) => Promise<boolean>;
+  runNext: (signal: AbortSignal, activity?: (status: TopicActivity | undefined) => void) => Promise<boolean>;
   deliverNext: (transport: Transport, signal: AbortSignal) => Promise<boolean>;
   retryTurn: (id: string) => boolean;
   retryDelivery: (id: string) => boolean;
@@ -211,9 +211,9 @@ export function withTopicWorker<T>(options: {
       }
     }
 
-    function rollback(turn: ActiveTurn, feedback: string, retry: boolean) {
+    function rollback(turn: ActiveTurn, feedback: string, retry: boolean, retryAfterWebWithdrawal = false) {
       restoreDraft(turn);
-      return state.failTurn(turn, feedback, retry);
+      return state.failTurn(turn, feedback, retry, retryAfterWebWithdrawal);
     }
 
     function finish(turn: ActiveTurn) {
@@ -289,7 +289,7 @@ export function withTopicWorker<T>(options: {
     cleanTree();
     state.recoverDeliveries();
 
-    async function runNext(signal: AbortSignal, activity?: (status: TopicActivity) => void) {
+    async function runNext(signal: AbortSignal, activity?: (status: TopicActivity | undefined) => void) {
       signal.throwIfAborted();
       if (state.activeTurn()) throw new Error("An active turn requires recovery.");
       const ready = state.lockNextBatch(authorized);
@@ -326,7 +326,8 @@ export function withTopicWorker<T>(options: {
       }
       const research = state.researchFor(ready.id);
       const expertConsent = workspace.scope !== "synthetic" ? state.hostedResearchConsent(topic.id) : undefined;
-      const useHostedWeb = Boolean(expertConsent || options.syntheticWeb);
+      const webPermissionChanged = "Hosted web permission changed.";
+      const useHostedWeb = ready.feedback !== webPermissionChanged && Boolean(expertConsent || options.syntheticWeb);
       if (research?.outcome === "pending") {
         const page = options.publicPages?.find(({ key, url, label }) =>
           key === research.pageKey && url === research.url && label === research.publisher);
@@ -412,14 +413,20 @@ export function withTopicWorker<T>(options: {
       const turn = state.claimTurn(ready.id, revision, runtimeKey, contextDigest, before.protectedDigest);
       const evidenceSeed = useHostedWeb ? nativeEvidenceSeed(turn.turnId, turn.attempt) : undefined;
       const authorizeHostedWeb = () => Boolean(authorized(topic.id)) &&
-        (expertConsent ? state.hostedResearchConsent(topic.id) === expertConsent : options.syntheticWeb === true);
+        (expertConsent ? state.hostedResearchConsent(topic.id)?.withdrawal === expertConsent.withdrawal : options.syntheticWeb === true);
       const hosted = new Map<string, PublicSnapshot>();
       let answer: Awaited<ReturnType<Runtime["run"]>>;
       const progressController = new AbortController();
       const revoked = new AbortController();
+      const unverifiedShutdown = "Codex execution ended without verified writer shutdown. Writer is paused.";
+      function cancelForAuthorizationChange() {
+        if (revoked.signal.aborted) return;
+        revoked.abort();
+        activity?.(undefined);
+      }
       const watcher = workspace.scope === "synthetic" && !useHostedWeb ? undefined : setInterval(() => {
-        try { if (!authorized(turn.topicId) || (useHostedWeb && !authorizeHostedWeb())) revoked.abort(); }
-        catch { revoked.abort(); }
+        try { if (!authorized(turn.topicId) || (useHostedWeb && !authorizeHostedWeb())) cancelForAuthorizationChange(); }
+        catch { cancelForAuthorizationChange(); }
       }, 250);
       const executionSignal = AbortSignal.any([signal, revoked.signal]);
       const progress = !activity && indicateProgress(turn, AbortSignal.any([executionSignal, progressController.signal]))
@@ -446,9 +453,11 @@ export function withTopicWorker<T>(options: {
             threadId: turn.expectedThread ?? undefined, signal: executionSignal, images,
             onThreadStarted: (id) => state.noteCandidate(turn.turnId, id),
             authorizeHostedWeb: useHostedWeb ? authorizeHostedWeb : undefined,
-            onWebActivity: activity ? (running) => report(running ? "web" : "model") : undefined,
+            onWebActivity: activity ? (running) => {
+              if (!executionSignal.aborted) report(running ? "web" : "model");
+            } : undefined,
             onHostedWebItem: evidenceSeed ? (item) => {
-              for (const snapshot of hostedSnapshots(item, evidenceSeed, new Date().toISOString(), expertConsent)) {
+              for (const snapshot of hostedSnapshots(item, evidenceSeed, new Date().toISOString(), expertConsent?.command)) {
                 const previous = hosted.get(snapshot.url);
                 if (previous?.native?.content === "snippet" && snapshot.native?.content === "metadata") continue;
                 if (previous && previous.native?.content === snapshot.native?.content && previous.text.length >= snapshot.text.length) continue;
@@ -460,11 +469,14 @@ export function withTopicWorker<T>(options: {
       } catch (error) {
         if (error instanceof CodexTurnError) state.noteCandidate(turn.turnId, error.candidateThreadId);
         if (!(error instanceof CodexTurnError) || !error.processExitedCleanly) {
-          throw new Error("Codex execution ended without verified writer shutdown. Writer is paused.");
+          throw new Error(unverifiedShutdown);
         }
         progressController.abort();
-        await notifyFailure(turn, rollback(turn, signal.aborted ? "The previous execution was cancelled."
-          : "Codex did not complete the previous turn.", !error.accessPaused), signal);
+        const stillAuthorized = Boolean(authorized(topic.id));
+        const webWithdrawn = stillAuthorized && useHostedWeb && !authorizeHostedWeb();
+        const feedback = !stillAuthorized ? "Scope grant is unavailable." : webWithdrawn ? webPermissionChanged
+          : signal.aborted ? "The previous execution was cancelled." : "Codex did not complete the previous turn.";
+        await notifyFailure(turn, rollback(turn, feedback, stillAuthorized && !error.accessPaused, webWithdrawn), signal);
         if (error.accessPaused) throw new Error("Codex access or quota is unavailable. Service is paused.");
         return true;
       } finally {
@@ -477,9 +489,13 @@ export function withTopicWorker<T>(options: {
       checkContext(turn, true);
       if (git.head() !== turn.base) throw new Error("Knowledge HEAD changed during execution.");
       if (signal.aborted || !authorized(topic.id) || (useHostedWeb && !authorizeHostedWeb())) {
+        // Permission can change after the SDK returns, while progress is winding down.
+        activity?.(undefined);
+        if (answer.verifyWriterStopped && !await answer.verifyWriterStopped()) throw new Error(unverifiedShutdown);
         const stillAuthorized = Boolean(authorized(topic.id));
+        const webWithdrawn = stillAuthorized && useHostedWeb && !authorizeHostedWeb();
         rollback(turn, !stillAuthorized ? "Scope grant is unavailable."
-          : signal.aborted ? "The previous execution was cancelled." : "Hosted web permission changed.", stillAuthorized);
+          : webWithdrawn ? webPermissionChanged : "The previous execution was cancelled.", stillAuthorized, webWithdrawn);
         return true;
       }
       if (answer.reply.trim().startsWith("PUBLIC_SOURCE")) {

@@ -16,6 +16,7 @@ import { pollTopicIntake } from "../src/topic-bot.ts";
 import { openTopicState } from "../src/topic-state.ts";
 import { createMediaPreparer } from "../src/topic-media.ts";
 import { withTopicWorker } from "../src/topic-worker.ts";
+import { topicProgress } from "../src/topic-progress.ts";
 import { hostedSnapshots, nativeEvidenceSeed, publicEvidence } from "../src/topic-research.ts";
 import { backupTopics, restoreTopics, topicDatabaseName } from "../src/topic-checkpoint.ts";
 
@@ -906,7 +907,7 @@ test("hosted evidence supports a new URL in one turn and survives prepared recov
   assert.equal(source.text, snapshots[0].text);
 });
 
-test("a v2 expert gains native search only after delivered web consent and loses it on revocation", async (t) => {
+test("expert web withdrawal cancels, recovers and retries while complete access revocation blocks processing", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "hinki-web-consent-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const scope = "expert:fixture";
@@ -920,8 +921,8 @@ test("a v2 expert gains native search only after delivered web consent and loses
   const invite = state.enrollment.create("disposable_hinki_bot");
   const token = new URL(invite.link).searchParams.get("start");
   const date = Math.floor(now / 1000) + 1;
-  function update(id: number, text: string) {
-    return { update_id: id, message: { message_id: id, text, date, message_thread_id: 1, is_topic_message: true,
+  function update(id: number, text: string, threadId = 1) {
+    return { update_id: id, message: { message_id: id, text, date, message_thread_id: threadId, is_topic_message: true,
       chat: { type: "private", id: 42 }, from: { id: 42, is_bot: false } } };
   }
   function command(messageId: number, text: string) {
@@ -938,8 +939,8 @@ test("a v2 expert gains native search only after delivered web consent and loses
   command(6, "/consent_web_v1");
   assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
   assert.equal(state.enrollment.activate(invite.id), true);
-  function enqueue(id: number, text: string) {
-    const event = privateTopicUpdate(update(id, text));
+  function enqueue(id: number, text: string, threadId = 1) {
+    const event = privateTopicUpdate(update(id, text, threadId));
     assert.equal(event?.kind, "message");
     const turnId = state.accept(event!);
     assert.ok(turnId);
@@ -1002,14 +1003,129 @@ test("a v2 expert gains native search only after delivered web consent and loses
     return { threadId: "expert-thread", reply: `Доступны только метаданные. ${url}`, usage };
   }), true);
 
-  enqueue(21, "Синтетический запрос до отзыва.");
+  function chooseWeb(allow: boolean, messageId: number) {
+    const settings = state.enrollment.command({ authorId: 42, chatId: 42, updateId: messageId - 1,
+      messageId: messageId - 1, date }, "/start", true, true);
+    assert.ok(settings?.card);
+    const route = { chatId: 42, threadId: 1 };
+    state.enrollment.noteCard(42, route, settings.card, messageId);
+    const web = state.enrollment.callback({ botId: 7, authorId: 42, route, messageId,
+      updateId: messageId + 1, data: `hk:${settings.card.token}:web` }, true)?.next;
+    assert.ok(web?.card);
+    state.enrollment.noteCard(42, route, web.card, messageId + 2);
+    const result = state.enrollment.callback({ botId: 7, authorId: 42, route, messageId: messageId + 2,
+      updateId: messageId + 3, data: `hk:${web.card.token}:${allow ? "yes" : "no"}` }, true);
+    assert.ok(result);
+  }
+
+  const git = knowledgeGit(workspace);
+  const beforeWithdrawal = git.head();
+  const original = "Синтетический запрос во время отзыва веб-поиска.";
+  const interruptedId = enqueue(21, original);
+  const otherId = enqueue(22, "Продолжение во второй теме.", 2);
+  const draft = join(workspace.knowledge, "places", "withdrawal.md");
+  const writeDraft = (body: string) => writeFileSync(draft,
+    `---\n${JSON.stringify({ ...place, id: route.id })}\n---\n${body} [source: ${interruptedId}]\n`);
+  const replies: [number | null, string][] = [];
+  const labels: string[] = [];
+  const deleted: number[] = [];
+  const progress = topicProgress({
+    async replyToTopic(_route, text) { labels.push(text); return 901 + labels.length; },
+    async editProgress(_chat, _message, text) { labels.push(text); },
+    async deleteProgress(_chat, messageId) { deleted.push(messageId); },
+    async typeInTopic() {},
+  }, state, () => now);
+  const transport = { async replyToTopic(route: { threadId: number | null }, text: string) {
+    replies.push([route.threadId, text]); return 999 + replies.length;
+  } };
+  const controls = { workspace, state, authorId: 42, grantId: invite.id, runtimeKey: "expert-fixture" };
+  let activity: Parameters<typeof progress>[0];
+  const attempts: string[] = [];
+  await withTopicWorker({ ...controls, runtime: { async run(_input, request) {
+    if (request?.authorizeHostedWeb?.()) {
+      attempts.push("cancelled");
+      request.onThreadStarted?.("expert-thread");
+      request.onWebActivity?.(true);
+      await progress(activity, signal);
+      assert.match(labels[0], /в интернете/);
+      chooseWeb(false, 100);
+      assert.equal(state.enrollment.webConsentCommand(invite.id), undefined);
+      assert.equal(state.access(42, 42), invite.id);
+      const abort = request.signal!;
+      await assert.rejects(delay(2_000, undefined, { signal: abort }), { name: "AbortError" });
+      assert.equal(activity, undefined);
+      now += 1_800;
+      await progress(activity, signal);
+      assert.match(labels.at(-1)!, /в очереди/);
+      writeDraft("Discarded draft.");
+      throw new CodexTurnError("Stopped", "expert-thread", true);
+    }
+    assert.equal(request?.onHostedWebItem, undefined);
+    assert.equal(request?.threadId, undefined);
+    const metadata = JSON.parse(readFileSync(join(workspace.cwd, "current-turn.json"), "utf8"));
+    if (metadata.messages[0].text === original) {
+      attempts.push("retry");
+      assert.match(metadata.retryFeedback, /Hosted web permission changed/);
+      writeDraft("Verified retry.");
+      return { threadId: "after-withdrawal", reply: "Сохранено без веб-поиска.", usage };
+    }
+    attempts.push("other topic");
+    return { threadId: "other-topic", reply: "Вторая тема обработана.", usage };
+  } } }, async (worker) => {
+    assert.equal(await worker.runNext(signal, (status) => { activity = status; }), true);
+    assert.equal(git.head(), beforeWithdrawal);
+    assert.equal(validateKnowledge(workspace).files.has("places/withdrawal.md"), false);
+    assert.equal(state.turnInputs(interruptedId)[0].source.text, original);
+    assert.equal(await worker.deliverNext(transport, signal), false);
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(await worker.deliverNext(transport, signal), true);
+    assert.deepEqual(replies, [[2, "Вторая тема обработана."]]);
+    assert.ok(state.turnInputs(otherId).length);
+    now += 60_000;
+    assert.equal(await worker.runNext(signal), true);
+    assert.equal(await worker.deliverNext(transport, signal), true);
+    assert.equal(await worker.deliverNext(transport, signal), false);
+    await progress(undefined, signal);
+    assert.deepEqual(deleted, [902]);
+    assert.deepEqual(state.progressMessages(), []);
+  });
+  assert.deepEqual(attempts, ["cancelled", "other topic", "retry"]);
+  assert.deepEqual(replies, [[2, "Вторая тема обработана."], [1, "Сохранено без веб-поиска."]]);
+  assert.deepEqual(git.commitDetails(git.head()).parents, [beforeWithdrawal]);
+
+  chooseWeb(true, 110);
+  const unverifiedId = enqueue(24, "Синтетический запрос с неподтверждённой остановкой.", 3);
+  await assert.rejects(withTopicWorker({ ...controls, runtime: { async run(_input, request) {
+    assert.equal(request?.authorizeHostedWeb?.(), true);
+    request?.onThreadStarted?.("unverified-thread");
+    chooseWeb(false, 120);
+    chooseWeb(true, 130);
+    assert.equal(state.enrollment.webConsentCommand(invite.id), consent);
+    assert.equal(request?.authorizeHostedWeb?.(), false);
+    await assert.rejects(delay(2_000, undefined, { signal: request?.signal }), { name: "AbortError" });
+    writeDraft("Still held for inspection.");
+    throw new CodexTurnError("Unverified stop", "unverified-thread");
+  } } }, (worker) => worker.runNext(signal)), /without verified writer shutdown/);
+  assert.equal(state.activeTurn()?.turnId, unverifiedId);
+  assert.match(readFileSync(draft, "utf8"), /Still held for inspection/);
+  assert.deepEqual(git.commitDetails(git.head()).parents, [beforeWithdrawal]);
+  await assert.rejects(withTopicWorker({ ...controls, runtime: unavailable }, async () => {}),
+    /Verify all prior writers have stopped/);
+  await withTopicWorker({ ...controls, interruptedWritersStopped: true, runtime: unavailable }, async () => {});
+
+  enqueue(23, "Синтетический запрос до отзыва.");
   assert.equal(await runWorker(async (_input, request) => {
     assert.equal(request?.authorizeHostedWeb?.(), true);
     assert.equal(state.enrollment.revokeAccess(invite.id), true);
     assert.equal(request?.authorizeHostedWeb?.(), false);
-    request?.onHostedWebItem?.(item);
-    return { threadId: "expert-thread", reply: "Ответ после отзыва.", usage };
+    await assert.rejects(delay(2_000, undefined, { signal: request?.signal }), { name: "AbortError" });
+    throw new CodexTurnError("Access revoked", "after-withdrawal", true);
   }), false);
+  assert.equal(state.access(42, 42), undefined);
+  await withTopicWorker({ ...controls, runtime: unavailable }, async (worker) => {
+    assert.equal(await worker.runNext(signal), false);
+    assert.equal(await worker.deliverNext(transport, signal), false);
+  });
   const checkpoint = join(directory, "checkpoint");
   await backupTopics(workspace, checkpoint);
   const restored = await restoreTopics(join(directory, "restored"), scope, checkpoint);

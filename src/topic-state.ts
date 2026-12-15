@@ -243,7 +243,7 @@ export function openTopicState(path: string, options: {
 
   function hostedResearchConsent(topicId: number) {
     const destination = options.expertProcessing && topic(topicId);
-    return destination ? enrollment.webConsentCommand(destination.grantId) : undefined;
+    return destination ? enrollment.webConsent(destination.grantId) : undefined;
   }
 
   function control(event: AcceptedUpdate) {
@@ -610,12 +610,13 @@ export function openTopicState(path: string, options: {
     });
   }
 
-  function failTurn(turn: ActiveTurn, feedback: string, retry: boolean) {
+  function failTurn(turn: ActiveTurn, feedback: string, retry: boolean, retryAfterWebWithdrawal = false) {
     return inboxTransaction(db, () => {
       if (activeTurn()?.turnId !== turn.turnId) throw new Error("Active turn changed during recovery.");
       db.prepare("UPDATE topics SET currentSession = NULL WHERE id = ? AND currentSession = ?")
         .run(turn.topicId, turn.expectedThread);
-      const status = retry && turn.attempt < 3 && topic(turn.topicId) ? "retry" : "failed";
+      // A withdrawal still gets one no-web attempt after the ordinary attempt budget.
+      const status = retry && turn.attempt < (retryAfterWebWithdrawal ? 4 : 3) && topic(turn.topicId) ? "retry" : "failed";
       db.prepare(`
         UPDATE topic_execution SET status = ?, feedback = ?, preparedJson = NULL, nextAt = ? WHERE turnId = ?
       `).run(status, feedback, now() + 5_000 * 2 ** (turn.attempt - 1), turn.turnId);
@@ -641,7 +642,7 @@ export function openTopicState(path: string, options: {
       const active = activeTurn();
       if (active?.turnId !== turn.turnId || active.attempt !== turn.attempt
         || active.status !== "running" || !topic(turn.topicId)) throw new Error("Research turn is unavailable.");
-      const consent = hostedResearchConsent(turn.topicId);
+      const consent = hostedResearchConsent(turn.topicId)?.command;
       if (options.expertProcessing && !consent) throw new Error("Hosted research consent is unavailable.");
       for (const snapshot of snapshots) {
         if (snapshot.native?.seed !== nativeEvidenceSeed(turn.turnId, turn.attempt)
